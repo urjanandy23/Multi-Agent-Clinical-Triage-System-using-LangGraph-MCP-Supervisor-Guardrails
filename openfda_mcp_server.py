@@ -1,0 +1,129 @@
+import json
+import os
+
+import requests
+from dotenv import load_dotenv
+from mcp.server.fastmcp import FastMCP
+
+
+load_dotenv()
+
+mcp = FastMCP("openfda-drug-information")
+
+BASE_URL = "https://api.fda.gov/drug/label.json"
+TIMEOUT = 20
+API_KEY = os.getenv("OPENFDA_API_KEY", "").strip()
+
+FIELDS = [
+    "openfda.brand_name",
+    "openfda.generic_name",
+    "openfda.manufacturer_name",
+    "warnings",
+    "warnings_and_cautions",
+    "contraindications",
+    "drug_interactions",
+    "adverse_reactions",
+]
+
+
+def to_json(data):
+    return json.dumps(data, indent=2)
+
+
+@mcp.tool()
+def search_fda_drug_labels(drug_name: str, limit: int = 5):
+    """Search FDA drug labels for a medicine and safety information."""
+
+    name = drug_name.strip()
+
+    if not name:
+        return to_json({"error": "Drug name is required."})
+
+    if len(name) > 100:
+        return to_json({"error": "Drug name is too long."})
+
+    if not isinstance(limit, int) or not 1 <= limit <= 10:
+        return to_json({
+            "error": "Limit must be an integer between 1 and 10."
+        })
+
+    # Escape special characters used by the openFDA query syntax.
+    safe_name = name.replace("\\", "\\\\").replace('"', '\\"')
+
+    params = {
+        "search": (
+            f'openfda.generic_name:"{safe_name}" '
+            f'OR openfda.brand_name:"{safe_name}"'
+        ),
+        "limit": limit,
+    }
+
+    if API_KEY:
+        params["api_key"] = API_KEY
+
+    try:
+        response = requests.get(
+            BASE_URL,
+            params=params,
+            timeout=TIMEOUT,
+        )
+
+        if response.status_code == 404:
+            return to_json({
+                "query": name,
+                "result_count": 0,
+                "results": [],
+                "message": "No matching FDA drug labels were found.",
+            })
+
+        response.raise_for_status()
+        payload = response.json()
+
+    except requests.Timeout:
+        return to_json({"error": "openFDA request timed out."})
+
+    except requests.RequestException as exc:
+        return to_json({"error": f"openFDA request failed: {exc}"})
+
+    except ValueError:
+        return to_json({"error": "openFDA returned invalid JSON."})
+
+    results = []
+
+    for record in payload.get("results", []):
+        fda = record.get("openfda", {})
+
+        results.append({
+            "brand_name": fda.get("brand_name", []),
+            "generic_name": fda.get("generic_name", []),
+            "manufacturer": fda.get("manufacturer_name", []),
+            "warnings": record.get("warnings", [])[:3],
+            "warnings_and_cautions": (
+                record.get("warnings_and_cautions", [])[:3]
+            ),
+            "contraindications": (
+                record.get("contraindications", [])[:3]
+            ),
+            "drug_interactions": (
+                record.get("drug_interactions", [])[:3]
+            ),
+            "adverse_reactions": (
+                record.get("adverse_reactions", [])[:3]
+            ),
+        })
+
+    return to_json({
+        "query": name,
+        "result_count": len(results),
+        "results": results,
+        "source": "US FDA openFDA drug labeling",
+        "disclaimer": (
+            "FDA label information may be incomplete or updated. "
+            "Do not use this result alone to make treatment decisions. "
+            "Consult a qualified healthcare professional."
+        ),
+    })
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
