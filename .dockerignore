@@ -1,7 +1,32 @@
-# Environments
-.venv
-env/
+
+# Python virtual environments
+.venv/
 venv/
 ENV/
-env.bak/
+env/
 venv.bak/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Git files
+.git/
+.gitignore
+
+# Testing and logs
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+
+# Editor and operating system files
+.vscode/
+.DS_Store
+Thumbs.db
