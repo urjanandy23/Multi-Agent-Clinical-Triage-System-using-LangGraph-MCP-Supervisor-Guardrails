@@ -1,0 +1,47 @@
+{
+  "interactions": [
+    {
+      "drug_a": "warfarin",
+      "drug_b": "ibuprofen",
+      "severity": "high",
+      "description": "Combining warfarin and ibuprofen may increase the risk of bleeding.",
+      "recommendation": "Avoid combining unless specifically directed and monitored by a qualified healthcare professional."
+    },
+    {
+      "drug_a": "warfarin",
+      "drug_b": "aspirin",
+      "severity": "high",
+      "description": "Combining warfarin and aspirin may significantly increase bleeding risk.",
+      "recommendation": "Use only under appropriate medical supervision."
+    },
+    {
+      "drug_a": "sildenafil",
+      "drug_b": "nitroglycerin",
+      "severity": "critical",
+      "description": "Combining sildenafil with nitroglycerin can cause a dangerous drop in blood pressure.",
+      "recommendation": "Do not combine. Seek urgent medical advice if both have been taken."
+    },
+    {
+      "drug_a": "lisinopril",
+      "drug_b": "potassium chloride",
+      "severity": "high",
+      "description": "Combining lisinopril and potassium supplements may increase blood potassium levels.",
+      "recommendation": "Use only with clinician guidance and appropriate potassium monitoring."
+    },
+    {
+      "drug_a": "simvastatin",
+      "drug_b": "clarithromycin",
+      "severity": "high",
+      "description": "Clarithromycin can increase simvastatin levels and the risk of muscle injury.",
+      "recommendation": "Avoid this combination unless a clinician has arranged an appropriate alternative or management plan."
+    },
+    {
+      "drug_a": "fluoxetine",
+      "drug_b": "tramadol",
+      "severity": "high",
+      "description": "Combining fluoxetine and tramadol may increase the risk of serotonin syndrome and seizures.",
+      "recommendation": "Avoid combining unless specifically evaluated and monitored by a qualified healthcare professional."
+    }
+  ],
+  "disclaimer": "Demonstration dataset for software development only. It is not a substitute for professional medical advice or a validated clinical drug-interaction database."
+}
