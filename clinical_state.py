@@ -26,6 +26,7 @@ class ClinicalState(TypedDict, total=False):
     intent: str
     selected_agents: list[str]
     supervisor_reasoning: str
+    specialist_errors: list[str]
 
     # Clinical results
     triage_result: str

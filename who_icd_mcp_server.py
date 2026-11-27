@@ -17,7 +17,7 @@ TIMEOUT = 20
 
 CLIENT_ID = os.getenv("WHO_ICD_CLIENT_ID", "").strip()
 CLIENT_SECRET = os.getenv("WHO_ICD_CLIENT_SECRET", "").strip()
-RELEASE = os.getenv("WHO_ICD_RELEASE", "2025").strip()
+RELEASE = os.getenv("WHO_ICD_RELEASE", "2025-01").strip()
 
 
 def to_json(data):

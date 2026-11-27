@@ -11,7 +11,11 @@ from mcp.client.stdio import stdio_client
 BASE_DIR = Path(__file__).resolve().parent
 
 
-async def test_server(server_name: str, filename: str, test_tool: str):
+async def run_server_check(
+    server_name: str,
+    filename: str,
+    test_tool: str,
+):
     """Start one local MCP server and test discovery and invocation."""
 
     server_path = BASE_DIR / filename
@@ -62,13 +66,13 @@ async def test_server(server_name: str, filename: str, test_tool: str):
 
 
 async def main():
-    await test_server(
+    await run_server_check(
         "Hospital database MCP",
         "hospital_db_mcp.py",
         "search_hospitals",
     )
 
-    await test_server(
+    await run_server_check(
         "Drug safety MCP",
         "drug_safety_mcp.py",
         "list_known_interactions",

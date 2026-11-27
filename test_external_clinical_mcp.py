@@ -1,3 +1,4 @@
+
 import asyncio
 import os
 import sys
@@ -13,7 +14,7 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv()
 
 
-async def test_server(
+async def run_server_check(
     server_name,
     filename,
     expected_tools,
@@ -21,6 +22,8 @@ async def test_server(
     test_arguments=None,
     skip_call=False,
 ):
+    """Start an external clinical MCP server and test its tools."""
+
     server_path = BASE_DIR / filename
 
     if not server_path.is_file():
@@ -51,7 +54,10 @@ async def test_server(
                 )
 
             if skip_call:
-                print("Tool invocation skipped: WHO credentials not configured.")
+                print(
+                    "Tool invocation skipped: "
+                    "WHO credentials not configured."
+                )
             else:
                 call_result = await session.call_tool(
                     test_tool,
@@ -74,7 +80,7 @@ async def test_server(
 
 
 async def main():
-    await test_server(
+    await run_server_check(
         "RxNorm MCP",
         "rxnorm_mcp_server.py",
         [
@@ -85,7 +91,7 @@ async def main():
         {"medication_name": "warfarin"},
     )
 
-    await test_server(
+    await run_server_check(
         "MedlinePlus MCP",
         "medlineplus_mcp_server.py",
         ["search_health_topics"],
@@ -98,7 +104,7 @@ async def main():
         and os.getenv("WHO_ICD_CLIENT_SECRET", "").strip()
     )
 
-    await test_server(
+    await run_server_check(
         "WHO ICD-11 MCP",
         "who_icd_mcp_server.py",
         [
@@ -110,7 +116,7 @@ async def main():
         skip_call=who_credentials_missing,
     )
 
-    await test_server(
+    await run_server_check(
         "openFDA MCP",
         "openfda_mcp_server.py",
         ["search_fda_drug_labels"],
