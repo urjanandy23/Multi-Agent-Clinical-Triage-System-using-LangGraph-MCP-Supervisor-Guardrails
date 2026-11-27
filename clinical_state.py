@@ -16,6 +16,12 @@ class ClinicalState(TypedDict, total=False):
     emergency_detected: bool
     emergency_reason: str
 
+    # Input validation and risk assessment
+    input_validation_status: str
+    input_risk_flags: list[str]
+    prompt_injection_detected: bool
+    harmful_request_detected: bool
+
     # Supervisor
     intent: str
     selected_agents: list[str]

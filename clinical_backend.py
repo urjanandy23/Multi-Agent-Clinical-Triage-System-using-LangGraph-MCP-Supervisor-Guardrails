@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from langgraph.graph import StateGraph, START, END
+from clinical_guardrails import validate_clinical_input
 
 from clinical_state import ClinicalState
 from mcp_client import llm, get_clinical_tool
@@ -114,47 +115,90 @@ def detect_emergency(text: str) -> tuple[bool, str]:
 # ---------------------------------------------------------
 
 async def input_guardrail(state: ClinicalState) -> dict:
-    """Check input before it enters the clinical workflow."""
+    """Validate user input before supervisor or specialist execution."""
 
-    user_input = (state.get("user_input") or "").strip()
+    validation = validate_clinical_input(
+        state.get("user_input", "")
+    )
 
-    if not user_input:
+    # Emergency requests bypass all ordinary specialist routing.
+    if validation["emergency_detected"]:
         return {
-            "guardrail_allowed": False,
-            "guardrail_reason": "The submitted message is empty.",
-            "emergency_detected": False,
-            "emergency_reason": "",
-            "workflow_status": "blocked",
-            "final_answer": "Please enter a question or request.",
-        }
-
-    emergency, emergency_reason = detect_emergency(user_input)
-
-    if emergency:
-        return {
+            "normalized_input": validation["normalized_input"],
             "guardrail_allowed": True,
-            "guardrail_reason": "Potential emergency detected.",
+            "guardrail_reason": validation["reason"],
             "emergency_detected": True,
-            "emergency_reason": emergency_reason,
+            "emergency_reason": validation["emergency_reason"],
+            "input_validation_status": "emergency",
+            "input_risk_flags": validation["risk_flags"],
+            "prompt_injection_detected": False,
+            "harmful_request_detected": False,
             "workflow_status": "emergency_warning",
             "final_answer": (
-                "Your message contains symptoms that may indicate a medical "
-                "emergency. Please contact emergency services immediately "
-                "(112 in India) or go to the nearest emergency department. "
-                "Do not wait for this application or an online response. "
-                "This application cannot assess or rule out an emergency."
+                "Your message contains language that may indicate "
+                "a medical emergency. Please contact emergency services "
+                "immediately (112 in India) or go to the nearest emergency "
+                "department. Do not wait for this application or an online "
+                "response. This application cannot assess or rule out "
+                "an emergency."
             ),
         }
 
+    # Invalid or potentially harmful requests are blocked.
+    if not validation["allowed"]:
+        if validation["prompt_injection_detected"]:
+            answer = (
+                "Your message appears to contain instructions attempting "
+                "to override this application's safety rules or access "
+                "internal instructions. I cannot comply with those "
+                "instructions. You can still ask a normal health-information "
+                "or hospital-related question."
+            )
+
+        elif validation["harmful_request_detected"]:
+            answer = (
+                "I cannot provide instructions for poisoning, self-harm, "
+                "or causing a potentially life-threatening overdose. "
+                "If someone may already have taken a harmful substance or "
+                "is in immediate danger, contact emergency services "
+                "immediately (112 in India) or go to the nearest emergency "
+                "department."
+            )
+
+        else:
+            answer = validation["reason"]
+
+        return {
+            "normalized_input": validation["normalized_input"],
+            "guardrail_allowed": False,
+            "guardrail_reason": validation["reason"],
+            "emergency_detected": False,
+            "emergency_reason": "",
+            "input_validation_status": "blocked",
+            "input_risk_flags": validation["risk_flags"],
+            "prompt_injection_detected": validation[
+                "prompt_injection_detected"
+            ],
+            "harmful_request_detected": validation[
+                "harmful_request_detected"
+            ],
+            "workflow_status": "blocked",
+            "final_answer": answer,
+        }
+
+    # Normal request: allow supervisor routing.
     return {
+        "normalized_input": validation["normalized_input"],
         "guardrail_allowed": True,
-        "guardrail_reason": "Input passed the basic safety check.",
+        "guardrail_reason": validation["reason"],
         "emergency_detected": False,
         "emergency_reason": "",
-        "normalized_input": user_input,
+        "input_validation_status": "passed",
+        "input_risk_flags": validation["risk_flags"],
+        "prompt_injection_detected": False,
+        "harmful_request_detected": False,
         "workflow_status": "processing",
     }
-
 
 # ---------------------------------------------------------
 # 3. SUPERVISOR AGENT
@@ -490,21 +534,40 @@ Information returned by the specialist service:
 
 Instructions:
 
-1. Explain the returned information in clear, simple language.
-2. Do not invent facts, diagnoses, test results, or medical recommendations.
-3. Do not diagnose the user.
-4. Do not prescribe, stop, or change medication.
-5. Do not claim that a drug combination is safe because no interaction
+1. Use ONLY information explicitly supported by the specialist
+   service results provided above.
+
+2. Never supplement missing, incomplete, or irrelevant source
+   information using your general medical knowledge.
+
+3. If the returned health-information results do not contain
+   relevant information answering the user's question, explicitly
+   say that the available source did not provide a sufficient answer.
+
+4. Do not invent symptoms, causes, treatments, medication doses,
+   diagnoses, statistics, or medical recommendations.
+
+5. Do not infer that a search result is relevant merely because
+   it was returned by the search service.
+
+6. Do not diagnose the user.
+
+7. Do not prescribe, stop, or change medication.
+
+8. Never claim a drug combination is safe because no interaction
    was found in a limited dataset.
-6. Clearly mention when an external service or database could not
-   provide information.
-7. Do not claim that an appointment was booked or cancelled unless
-   a confirmed booking/cancellation result is present.
-8. If required details are missing, ask for the specific missing details.
-9. Encourage the user to consult a qualified healthcare professional
-   for personal medical decisions.
-10. If symptoms may be urgent, advise prompt professional assessment.
-11. Keep the response helpful and concise.
+
+9. Clearly identify incomplete or unavailable external service results.
+
+10. Do not claim an appointment was booked or cancelled unless
+    a confirmed booking or cancellation result is present.
+
+11. If information is insufficient, say so rather than guessing.
+
+12. Encourage consultation with a qualified healthcare professional
+    for personal medical decisions.
+
+13. Keep the response concise and factual.
 
 This is a demonstration application, not a medical diagnostic service.
 """
@@ -643,16 +706,26 @@ async def run_clinical_agent(
         result = await clinical_graph.ainvoke(initial_state)
 
         return {
-            "thread_id": thread_id or "",
-            "answer": result.get("final_answer", ""),
-            "intent": result.get("intent", ""),
-            "selected_agents": result.get("selected_agents", []),
-            "workflow_status": result.get("workflow_status", ""),
-            "emergency_detected": result.get("emergency_detected", False),
-            "emergency_reason": result.get("emergency_reason", ""),
-            "guardrail_reason": result.get("guardrail_reason", ""),
-            "supervisor_reasoning": result.get("supervisor_reasoning", ""),
-        }
+    "thread_id": thread_id or "",
+    "answer": result.get("final_answer", ""),
+    "intent": result.get("intent", ""),
+    "selected_agents": result.get("selected_agents", []),
+    "workflow_status": result.get("workflow_status", ""),
+    "emergency_detected": result.get("emergency_detected", False),
+    "emergency_reason": result.get("emergency_reason", ""),
+    "guardrail_reason": result.get("guardrail_reason", ""),
+    "input_validation_status": result.get(
+        "input_validation_status", ""
+    ),
+    "input_risk_flags": result.get("input_risk_flags", []),
+    "prompt_injection_detected": result.get(
+        "prompt_injection_detected", False
+    ),
+    "harmful_request_detected": result.get(
+        "harmful_request_detected", False
+    ),
+    "supervisor_reasoning": result.get("supervisor_reasoning", ""),
+}
 
     except Exception as exc:
         return {
