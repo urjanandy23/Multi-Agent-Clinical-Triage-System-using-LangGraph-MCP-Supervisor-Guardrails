@@ -1,8 +1,8 @@
-# Clinical Triage Agent System using LangGraph, MCP, and FastAPI
+# Multi-Agent Clinical Triage System Using LangGraph, MCP, Supervisor, and Guardrails
 
 ## 1. Project Overview
 
-The **Clinical Triage Agent System** is an AI-powered clinical information and triage assistant developed using **LangGraph, Model Context Protocol (MCP), FastAPI, and PostgreSQL**.
+The **Clinical Triage System** is an AI-powered clinical information and triage assistant developed using **LangGraph, Model Context Protocol (MCP), FastAPI, and PostgreSQL**.
 
 The system handles different types of healthcare-related queries through a coordinated agent workflow. A supervisor identifies the user's intent and routes requests to the appropriate specialist agent.
 
