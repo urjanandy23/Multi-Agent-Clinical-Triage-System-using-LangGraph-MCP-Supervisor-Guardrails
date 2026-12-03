@@ -150,7 +150,6 @@ activemq-data/
 # Environments
 .env
 .envrc
-.venv
 env/
 venv/
 ENV/
@@ -216,3 +215,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project-specific temporary and backup files
+backups/
+*.bak
+check_slots.py
+
+# Python virtual environment
+.venv/

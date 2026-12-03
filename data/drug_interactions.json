@@ -1,3 +1,4 @@
+
 {
   "interactions": [
     {
@@ -41,7 +42,16 @@
       "severity": "high",
       "description": "Combining fluoxetine and tramadol may increase the risk of serotonin syndrome and seizures.",
       "recommendation": "Avoid combining unless specifically evaluated and monitored by a qualified healthcare professional."
-    }
+    },
+    {
+  "drug_a": "ibuprofen",
+  "drug_b": "aspirin",
+  "severity": "moderate",
+  "description": "Ibuprofen may interfere with the antiplatelet effect of low-dose aspirin. Combining these medicines may also increase gastrointestinal adverse effects, including the risk of stomach irritation and bleeding.",
+  "recommendation": "Do not routinely combine these medicines without consulting a qualified healthcare professional. If aspirin is prescribed for cardiovascular protection, consult your doctor or pharmacist before using ibuprofen. Do not stop prescribed aspirin on your own.",
+  "source": "FDA drug labeling; FDA information on concomitant ibuprofen and aspirin use",
+  "clinical_disclaimer": "The clinical significance depends on dose, formulation, timing and frequency of use. This demonstration entry is not a substitute for professional medical advice."
+}
   ],
   "disclaimer": "Demonstration dataset for software development only. It is not a substitute for professional medical advice or a validated clinical drug-interaction database."
 }

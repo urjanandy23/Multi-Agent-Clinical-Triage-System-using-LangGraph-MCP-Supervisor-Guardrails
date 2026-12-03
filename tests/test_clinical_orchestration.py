@@ -1,6 +1,6 @@
 import asyncio
 
-import clinical_backend as backend
+import backend
 
 
 # ---------------------------------------------------------

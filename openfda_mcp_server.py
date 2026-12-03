@@ -1,3 +1,4 @@
+
 import json
 import os
 
@@ -14,17 +15,6 @@ BASE_URL = "https://api.fda.gov/drug/label.json"
 TIMEOUT = 20
 API_KEY = os.getenv("OPENFDA_API_KEY", "").strip()
 
-FIELDS = [
-    "openfda.brand_name",
-    "openfda.generic_name",
-    "openfda.manufacturer_name",
-    "warnings",
-    "warnings_and_cautions",
-    "contraindications",
-    "drug_interactions",
-    "adverse_reactions",
-]
-
 
 def to_json(data):
     return json.dumps(data, indent=2)
@@ -32,7 +22,7 @@ def to_json(data):
 
 @mcp.tool()
 def search_fda_drug_labels(drug_name: str, limit: int = 5):
-    """Search FDA drug labels for a medicine and safety information."""
+    """Search FDA labels using structured active-substance information."""
 
     name = drug_name.strip()
 
@@ -47,14 +37,10 @@ def search_fda_drug_labels(drug_name: str, limit: int = 5):
             "error": "Limit must be an integer between 1 and 10."
         })
 
-    # Escape special characters used by the openFDA query syntax.
     safe_name = name.replace("\\", "\\\\").replace('"', '\\"')
 
     params = {
-        "search": (
-            f'openfda.generic_name:"{safe_name}" '
-            f'OR openfda.brand_name:"{safe_name}"'
-        ),
+        "search": f'openfda.substance_name:"{safe_name}"',
         "limit": limit,
     }
 
@@ -71,22 +57,36 @@ def search_fda_drug_labels(drug_name: str, limit: int = 5):
         if response.status_code == 404:
             return to_json({
                 "query": name,
-                "result_count": 0,
+                "total_matches": 0,
+                "returned_count": 0,
                 "results": [],
-                "message": "No matching FDA drug labels were found.",
+                "message": "No matching FDA substance records were found.",
+                "source": "US FDA openFDA drug labeling",
             })
 
         response.raise_for_status()
         payload = response.json()
 
     except requests.Timeout:
-        return to_json({"error": "openFDA request timed out."})
+        return to_json({
+            "error": "openFDA request timed out."
+        })
 
     except requests.RequestException as exc:
-        return to_json({"error": f"openFDA request failed: {exc}"})
+        return to_json({
+            "error": f"openFDA request failed: {exc}"
+        })
 
     except ValueError:
-        return to_json({"error": "openFDA returned invalid JSON."})
+        return to_json({
+            "error": "openFDA returned invalid JSON."
+        })
+
+    meta = payload.get("meta", {}).get("results", {})
+    total_matches = meta.get("total", 0)
+
+    if not isinstance(total_matches, int):
+        total_matches = 0
 
     results = []
 
@@ -94,6 +94,7 @@ def search_fda_drug_labels(drug_name: str, limit: int = 5):
         fda = record.get("openfda", {})
 
         results.append({
+            "substance_name": fda.get("substance_name", []),
             "brand_name": fda.get("brand_name", []),
             "generic_name": fda.get("generic_name", []),
             "manufacturer": fda.get("manufacturer_name", []),
@@ -114,7 +115,8 @@ def search_fda_drug_labels(drug_name: str, limit: int = 5):
 
     return to_json({
         "query": name,
-        "result_count": len(results),
+        "total_matches": total_matches,
+        "returned_count": len(results),
         "results": results,
         "source": "US FDA openFDA drug labeling",
         "disclaimer": (
