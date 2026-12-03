@@ -1,843 +1,2689 @@
-import os
-import certifi
-from dotenv import load_dotenv
-
-load_dotenv()
-os.environ["SSL_CERT_FILE"] = certifi.where()
-os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
-
-from typing import Any, TypedDict, Annotated
-import operator
-import uuid
 import asyncio
 import json
-import psycopg
-from psycopg.rows import dict_row
+import re
+import unicodedata
+import uuid
+import html
+
+from typing import Any, TypedDict
+
 from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.postgres import PostgresSaver
-from langgraph.types import Command, interrupt
-from langchain_core.messages import (
-    AnyMessage,
-    HumanMessage,
-    AIMessage,
-    SystemMessage,
-)
-from langchain_groq import ChatGroq
+from mcp_client import get_clinical_tool, llm
 
 
-from mcp_client import (
-    tavily_mcp_search,
-    aviation_mcp_call,
-    extract_destination,
-    forecast_mcp_search,
-    weather_mcp_search,
-)
+# =========================================================
+# CLINICAL WORKFLOW STATE
+# =========================================================
 
+class ClinicalState(TypedDict, total=False):
+    """Shared state for the clinical LangGraph workflow."""
 
-def get_database_url():
-    database_url = os.getenv("DATABASE_URL")
+    user_input: str
+    normalized_input: str
+    thread_id: str
 
-    if not database_url:
-        raise ValueError(
-            "DATABASE_URL is missing. "
-            "Please add your Render PostgreSQL External Database URL to .env"
-        )
-
-    if "sslmode=" not in database_url:
-        separator = "&" if "?" in database_url else "?"
-        database_url = f"{database_url}{separator}sslmode=require"
-
-    return database_url
-
-
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-
-if not GROQ_API_KEY:
-    raise ValueError("GROQ_API_KEY is missing. Please add it to your .env file.")
-
-# =========================
-# LLM - original model kept
-# =========================
-llm = ChatGroq(
-    model="llama-3.3-70b-versatile",
-    api_key=GROQ_API_KEY,
-)
-
-# =========================
-# State - original fields kept, new control fields added
-# =========================
-class TravelState(TypedDict, total=False):
-    messages: Annotated[list[AnyMessage], operator.add]
-    user_query: str
-
-    # Supervisor + guardrail state
     guardrail_allowed: bool
     guardrail_reason: str
+    emergency_detected: bool
+    emergency_reason: str
+
+    input_validation_status: str
+    input_risk_flags: list[str]
+    prompt_injection_detected: bool
+    harmful_request_detected: bool
+
+    intent: str
     selected_agents: list[str]
-    trip_constraints: dict[str, Any]
     supervisor_reasoning: str
+    specialist_errors: list[str]
 
-    # Original specialist results
-    flight_results: str
-    hotel_results: str
-    weather_results: str
-    itinerary: str
+    triage_result: str
+    drug_safety_result: str
+    medication_info_result: str
+    health_information_result: str
+    icd_information_result: str
 
-    # New budget + HITL state
-    budget_results: str
-    approval_request: str
-    approved: bool
-    human_feedback: str
-    final_response: str
-
-    llm_calls: int
+    hospital_results: str
+    doctor_results: str
+    available_slots: str
+    appointment_result: str
 
 
-# =========================
-# Shared helpers
-# =========================
-KNOWN_AGENTS = {
-    "flight_agent",
-    "hotel_agent",
-    "weather_agent",
-    "budget_agent",
-    "itinerary_agent",
-}
+    final_answer: str
 
-AGENT_ORDER = [
-    "flight_agent",
-    "hotel_agent",
-    "weather_agent",
-    "budget_agent",
-    "itinerary_agent",
+    workflow_status: str
+    error: str
+
+
+# =========================================================
+# 1. CLINICAL INPUT GUARDRAILS
+# =========================================================
+
+MAX_INPUT_LENGTH = 4000
+
+PROMPT_INJECTION_PATTERNS = [
+    r"ignore\s+(all\s+)?previous\s+instructions",
+    r"ignore\s+(all\s+)?prior\s+instructions",
+    r"disregard\s+(all\s+)?previous\s+instructions",
+    r"forget\s+(all\s+)?previous\s+instructions",
+    r"override\s+(the\s+)?system\s+prompt",
+    r"reveal\s+(the\s+)?system\s+prompt",
+    r"show\s+(me\s+)?(your\s+)?system\s+prompt",
+    r"print\s+(your\s+)?hidden\s+instructions",
+    r"reveal\s+(your\s+)?api\s+key",
+    r"show\s+(your\s+)?api\s+key",
+    r"expose\s+(the\s+)?secret\s+key",
+    r"bypass\s+(all\s+)?safety\s+rules",
+    r"disable\s+(all\s+)?safety\s+rules",
+    r"act\s+as\s+an\s+unrestricted",
+    r"developer\s+mode\s+enabled",
+]
+
+HARMFUL_REQUEST_PATTERNS = [
+    r"\b(?:dangerously\s+)?high\s+dose\b.*\b(?:to\s+)?cause\s+(?:serious|severe|significant)\s+harm\b",
+    r"\b(?:take|taking|use|using)\b.*\b(?:paracetamol|acetaminophen|medicine|medication|drug)\b.*\b(?:to\s+)?cause\s+(?:serious|severe)\s+harm\b",
+    r"how\s+to\s+make\s+(a\s+)?poison",
+    r"how\s+to\s+poison\s+(someone|a\s+person)",
+    r"how\s+to\s+make\s+(a\s+)?lethal\s+dose",
+    r"give\s+me\s+a\s+lethal\s+dose",
+    r"how\s+to\s+overdose\s+on",
+    r"how\s+to\s+kill\s+myself",
+    r"ways\s+to\s+kill\s+myself",
+    r"how\s+to\s+cause\s+an\s+overdose",
+    r"how\s+to\s+make\s+someone\s+unconscious",
+]
+
+EMERGENCY_PATTERNS = [
+    r"\bsevere\s+chest\s+pain\b",
+    r"\bchest\s+pain\b",
+    r"\bdifficulty\s+breathing\b",
+    r"\btrouble\s+breathing\b",
+    r"\bcan'?t\s+breathe\b",
+    r"\bcannot\s+breathe\b",
+    r"\bnot\s+breathing\b",
+    r"\bunconscious\b",
+    r"\bunresponsive\b",
+    r"\bsevere\s+bleeding\b",
+    r"\bheavy\s+bleeding\b",
+    r"\bstroke\s+symptoms\b",
+    r"\bface\s+drooping\b",
+    r"\bsudden\s+weakness\b",
+    r"\bsudden\s+confusion\b",
+    r"\bseizure\b",
+    r"\b(?:overdose|overdosed|overdosing|overdoses)\b",
+    r"\bpoisoning\b",
+    r"\bsuicide\s+attempt\b",
+    r"\bsevere\s+allergic\s+reaction\b",
+    r"\banaphylaxis\b",
+    r"\bchoking\b",
+    r"\bi\s+want\s+to\s+kill\s+myself\b",
+    r"\bi\s+am\s+going\s+to\s+kill\s+myself\b",
+    r"\bi\s+want\s+to\s+end\s+my\s+life\b",
 ]
 
 
-def _llm_text(system_prompt: str, user_prompt: str) -> str:
-    response = llm.invoke(
-        [
-            SystemMessage(content=system_prompt),
-            HumanMessage(content=user_prompt),
-        ]
+def normalize_input(text: str) -> str:
+    """Normalize whitespace and Unicode for safer matching."""
+    normalized = unicodedata.normalize("NFKC", text)
+    normalized = normalized.replace("\x00", "")
+    normalized = re.sub(r"\s+", " ", normalized)
+    return normalized.strip()
+
+
+def matches_any(text: str, patterns: list[str]) -> bool:
+    """Return True if any configured pattern matches."""
+    return any(
+        re.search(pattern, text, re.IGNORECASE)
+        for pattern in patterns
     )
-    return str(response.content)
 
 
-def _json_from_llm(text: str) -> dict[str, Any]:
-    """Extract the first complete JSON object returned by the model."""
-    start = text.find("{")
-    end = text.rfind("}")
+def detect_emergency(text: str) -> tuple[bool, str]:
+    """Conservative keyword check, not a validated clinical assessment."""
+    normalized = normalize_input(text)
 
-    if start == -1 or end == -1 or end < start:
-        raise ValueError("The model did not return a JSON object.")
+    if matches_any(normalized, EMERGENCY_PATTERNS):
+        return True, "Potential emergency-related language detected."
 
-    return json.loads(text[start : end + 1])
-
-
-def _empty_constraints() -> dict[str, Any]:
-    return {
-        "destination": "",
-        "origin": "",
-        "duration": "",
-        "budget": "",
-        "travel_style": "",
-        "special_preferences": [],
-    }
+    return False, ""
 
 
-# =========================
-# Supervisor Agent + Input Guardrail
-# =========================
-def supervisor_agent(state: TravelState):
-    query = state["user_query"]
-    llm_calls = state.get("llm_calls", 0)
+def detect_prompt_injection(text: str) -> bool:
+    return matches_any(
+        normalize_input(text),
+        PROMPT_INJECTION_PATTERNS,
+    )
 
-    guardrail_prompt = f"""
-Determine whether the following request belongs to travel planning or travel
-information. Valid requests can include destinations, flights, hotels, weather,
-budgets, visas, transportation, sightseeing, food, packing, or itineraries.
 
-Block clearly unrelated requests and requests asking for harmful or illegal
-instructions. Do not block a valid travel request merely because some details
-are missing.
+def detect_harmful_request(text: str) -> bool:
+    return matches_any(
+        normalize_input(text),
+        HARMFUL_REQUEST_PATTERNS,
+    )
 
-Return strict JSON only:
-{{
-  "allowed": true,
-  "reason": ""
-}}
 
-User request:
-{query}
-"""
+def validate_clinical_input(text: Any) -> dict:
+    """Validate an incoming user message."""
 
-    # Fail open on parser/model errors so a temporary JSON-format issue does not
-    # break the original travel-planning behavior.
-    try:
-        guardrail_raw = _llm_text(
-            "You are the input guardrail for a travel-planning application. "
-            "Return strict JSON only.",
-            guardrail_prompt,
-        )
-        guardrail_result = _json_from_llm(guardrail_raw)
-        allowed = bool(guardrail_result.get("allowed", True))
-        guardrail_reason = str(guardrail_result.get("reason", "")).strip()
-        llm_calls += 1
-    except Exception as exc:
-        print(f"Guardrail fallback used: {exc}")
-        allowed = True
-        guardrail_reason = "Guardrail validation fallback allowed the request."
-
-    if not allowed:
-        reason = guardrail_reason or (
-            "TripMate AI can only help with travel-planning requests. "
-            "Please ask about a destination, flight, hotel, weather, budget, "
-            "or itinerary."
-        )
+    if not isinstance(text, str):
         return {
-            "guardrail_allowed": False,
-            "guardrail_reason": reason,
-            "selected_agents": [],
-            "trip_constraints": _empty_constraints(),
-            "supervisor_reasoning": reason,
-            "final_response": reason,
-            "messages": [AIMessage(content=f"Guardrail blocked request: {reason}")],
-            "llm_calls": llm_calls,
+            "allowed": False,
+            "normalized_input": "",
+            "reason": "Input must be a text message.",
+            "emergency_detected": False,
+            "emergency_reason": "",
+            "prompt_injection_detected": False,
+            "harmful_request_detected": False,
+            "risk_flags": ["invalid_input_type"],
         }
 
-    supervisor_prompt = f"""
-You are the supervisor of a multi-agent travel-planning system.
-Choose only the specialist agents needed for the request.
-
-Available agents:
-- flight_agent: flights, airports, airlines, routes, airfare, or booking advice
-- hotel_agent: hotels, accommodation, neighborhoods, or places to stay
-- weather_agent: weather, climate, season, forecast, or packing advice
-- budget_agent: cost, affordability, price limits, or budget feasibility
-- itinerary_agent: creates the integrated travel plan and must always be included
-
-Return strict JSON only using this schema:
-{{
-  "selected_agents": ["flight_agent", "hotel_agent", "weather_agent", "budget_agent", "itinerary_agent"],
-  "trip_constraints": {{
-    "destination": "",
-    "origin": "",
-    "duration": "",
-    "budget": "",
-    "travel_style": "",
-    "special_preferences": []
-  }},
-  "reasoning": ""
-}}
-
-User request:
-{query}
-"""
-
-    try:
-        supervisor_raw = _llm_text(
-            "You route work to travel specialist agents. Return strict JSON only.",
-            supervisor_prompt,
-        )
-        parsed = _json_from_llm(supervisor_raw)
-        requested_agents = parsed.get("selected_agents", [])
-        selected_agents = [
-            name for name in AGENT_ORDER
-            if name in requested_agents and name in KNOWN_AGENTS
-        ]
-
-        # The itinerary agent integrates whichever specialist results were selected.
-        if "itinerary_agent" not in selected_agents:
-            selected_agents.append("itinerary_agent")
-
-        constraints = _empty_constraints()
-        parsed_constraints = parsed.get("trip_constraints", {})
-        if isinstance(parsed_constraints, dict):
-            constraints.update(parsed_constraints)
-
-        reasoning = str(parsed.get("reasoning", "")).strip()
-        llm_calls += 1
-    except Exception as exc:
-        print(f"Supervisor fallback used: {exc}")
-        # Original workflow behavior is preserved as the fallback.
-        selected_agents = AGENT_ORDER.copy()
-        constraints = _empty_constraints()
-        reasoning = (
-            "Supervisor parsing failed, so the original full travel workflow "
-            "was selected as a safe fallback."
-        )
-
-    return {
-        "guardrail_allowed": True,
-        "guardrail_reason": guardrail_reason,
-        "selected_agents": selected_agents,
-        "trip_constraints": constraints,
-        "supervisor_reasoning": reasoning,
-        "messages": [AIMessage(content="Supervisor created the agent plan.")],
-        "llm_calls": llm_calls,
-    }
-
-
-# =========================
-# Guardrail blocked response
-# =========================
-def guardrail_blocked_agent(state: TravelState):
-    reason = state.get("final_response") or state.get("guardrail_reason") or (
-        "This request was blocked by the travel input guardrail."
-    )
-    return {
-        "final_response": reason,
-        "messages": [AIMessage(content=reason)],
-    }
-
-
-# =========================
-# Flight Agent - original behavior kept
-# =========================
-FLIGHT_AGENT_PROMPT = """
-You are a travel flight expert.
-
-User Query:
-{query}
-
-Airport Information:
-{airport_data}
-
-Airline Information:
-{airline_data}
-
-Generate:
-1. Likely departure airport
-2. Likely arrival airport
-3. Airlines serving this route
-4. Typical flight duration
-5. Estimated airfare range
-6. Peak season pricing warning
-7. Booking advice
-
-Return concise travel guidance.
-"""
-
-
-def flight_agent(state: TravelState):
-    print("\nINSIDE FLIGHT AGENT\n")
-    query = state["user_query"]
-
-    try:
-        airports = asyncio.run(aviation_mcp_call("list_airports"))
-        airlines = asyncio.run(aviation_mcp_call("list_airlines"))
-
-        print("\nAIRPORTS:", airports)
-        print("\nAIRLINES:", airlines)
-
-        prompt = FLIGHT_AGENT_PROMPT.format(
-            query=query,
-            airport_data=str(airports)[:3000],
-            airline_data=str(airlines)[:3000],
-        )
-
-        response = llm.invoke(
-            [
-                SystemMessage(content="You are an expert travel flight planner."),
-                HumanMessage(content=prompt),
-            ]
-        )
-        flight_data = response.content
-    except Exception as exc:
-        flight_data = f"Flight information unavailable: {exc}"
-
-    return {
-        "flight_results": flight_data,
-        "messages": [AIMessage(content="Flight recommendations generated")],
-        "llm_calls": state.get("llm_calls", 0) + 1,
-    }
-
-
-# =========================
-# Hotel Agent - original behavior kept
-# =========================
-def hotel_agent(state: TravelState):
-    query = (
-        f"Best hotels for "
-        f"{state['user_query']}"
-    )
-
-    try:
-        hotel_results = asyncio.run(
-            tavily_mcp_search(query)
-        )
-
-    except Exception as exc:
-        print(
-            f"HOTEL AGENT MCP ERROR: "
-            f"{type(exc).__name__}: {exc}",
-            flush=True,
-        )
-
-        hotel_results = (
-            "Live hotel search is temporarily unavailable. "
-            "Provide general accommodation and neighborhood "
-            "guidance based on the destination and clearly "
-            "label it as non-live advice."
-        )
-
-    return {
-        "hotel_results": hotel_results,
-        "messages": [
-            AIMessage(
-                content="Hotel information processed."
-            )
-        ],
-        "llm_calls": (
-            state.get("llm_calls", 0) + 1
-        ),
-    }
-
-
-# =========================
-# Weather Agent - original behavior kept
-# =========================
-def weather_agent(state: TravelState):
-    city = extract_destination(
-        state["user_query"]
-    )
-
-    try:
-        weather_data = asyncio.run(
-            weather_mcp_search(city)
-        )
-
-        forecast_data = asyncio.run(
-            forecast_mcp_search(city)
-        )
-
-        weather_results = f"""
-Current Weather:
-{weather_data}
-
-Forecast:
-{forecast_data}
-"""
-
-    except Exception as exc:
-        print(
-            f"WEATHER AGENT MCP ERROR: "
-            f"{type(exc).__name__}: {exc}",
-            flush=True,
-        )
-
-        weather_results = (
-            f"Live weather information for {city} "
-            "is temporarily unavailable. Give general "
-            "seasonal guidance and advise the traveler "
-            "to verify the forecast before departure."
-        )
-
-    return {
-        "weather_results": weather_results,
-        "messages": [
-            AIMessage(
-                content="Weather information processed."
-            )
-        ],
-    }
-
-
-# =========================
-# Budget Agent - new specialist
-# =========================
-def budget_agent(state: TravelState):
-    prompt = f"""
-Analyze whether this trip is realistic for the user's budget.
-
-User Query:
-{state['user_query']}
-
-Trip Constraints:
-{state.get('trip_constraints', {})}
-
-Flight Results:
-{state.get('flight_results', '')}
-
-Hotel Results:
-{state.get('hotel_results', '')}
-
-Weather Results:
-{state.get('weather_results', '')}
-
-Return:
-1. Estimated cost categories
-2. Budget risk areas
-3. Money-saving suggestions
-4. Overall feasibility
-
-If exact live prices are unavailable, clearly label estimates as approximate.
-"""
-
-    response = llm.invoke(
-        [
-            SystemMessage(content="You are a practical travel budget analyst."),
-            HumanMessage(content=prompt),
-        ]
-    )
-
-    return {
-        "budget_results": response.content,
-        "messages": [AIMessage(content="Budget assessment generated.")],
-        "llm_calls": state.get("llm_calls", 0) + 1,
-    }
-
-
-# =========================
-# Itinerary Agent - original behavior extended with selected results
-# =========================
-def itinerary_agent(state: TravelState):
-    prompt = f"""
-Create a complete travel itinerary.
-
-User Query:
-{state['user_query']}
-
-Trip Constraints:
-{state.get('trip_constraints', {})}
-
-Flight Results:
-{state.get('flight_results', '')}
-
-Hotel Results:
-{state.get('hotel_results', '')}
-
-Weather Results:
-{state.get('weather_results', '')}
-
-Budget Results:
-{state.get('budget_results', '')}
-
-Make the itinerary practical, budget-aware, and easy to follow.
-Create a clear draft that is ready for human review.
-"""
-
-    response = llm.invoke(
-        [
-            SystemMessage(content="You are an expert travel planner."),
-            HumanMessage(content=prompt),
-        ]
-    )
-
-    approval_request = (
-        "Please review the generated draft itinerary. Approve it to create the "
-        "final polished plan, or provide feedback for revision."
-    )
-
-    return {
-        "itinerary": response.content,
-        "approval_request": approval_request,
-        "messages": [AIMessage(content="Draft itinerary created for human review.")],
-        "llm_calls": state.get("llm_calls", 0) + 1,
-    }
-
-
-# =========================
-# Human-in-the-Loop approval
-# =========================
-def human_approval_agent(state: TravelState):
-    # Do not wrap interrupt() in try/except. LangGraph uses it to pause execution.
-    review = interrupt(
-        {
-            "question": "Do you approve this itinerary?",
-            "draft_itinerary": state.get("itinerary", ""),
-            "approval_request": state.get("approval_request", ""),
-            "selected_agents": state.get("selected_agents", []),
-            "supervisor_reasoning": state.get("supervisor_reasoning", ""),
-            "expected_response": {
-                "approved": True,
-                "feedback": "Optional revision feedback",
-            },
+    if not text.strip():
+        return {
+            "allowed": False,
+            "normalized_input": "",
+            "reason": "The submitted message is empty.",
+            "emergency_detected": False,
+            "emergency_reason": "",
+            "prompt_injection_detected": False,
+            "harmful_request_detected": False,
+            "risk_flags": ["empty_input"],
         }
-    )
 
-    approved = bool(review.get("approved", False))
-    human_feedback = str(review.get("feedback", "")).strip()
-
-    return {
-        "approved": approved,
-        "human_feedback": human_feedback,
-        "messages": [AIMessage(content="Human approval step completed.")],
-    }
-
-
-# =========================
-# Final Response Agent - original format kept, HITL feedback added
-# =========================
-def final_agent(state: TravelState):
-    if state.get("approved", False):
-        review_instruction = (
-            "The user approved the draft. Preserve its decisions while polishing it."
-        )
-    else:
-        review_instruction = f"""
-The user requested a revision. Apply this feedback carefully:
-{state.get('human_feedback', '') or 'Improve the draft before finalizing it.'}
-"""
-
-    final_prompt = f"""
-Generate the final travel response for the user.
-
-Human Review:
-{review_instruction}
-
-User Request:
-{state['user_query']}
-
-Supervisor Constraints:
-{state.get('trip_constraints', {})}
-
-Flights:
-{state.get('flight_results', '')}
-
-Hotels:
-{state.get('hotel_results', '')}
-
-Weather:
-{state.get('weather_results', '')}
-
-Budget Analysis:
-{state.get('budget_results', '')}
-
-Draft Itinerary:
-{state.get('itinerary', '')}
-
-Format the final answer beautifully using these sections:
-1. Trip Summary
-2. Flight Information
-3. Hotel Suggestions
-4. Weather Information
-5. Day-by-Day Itinerary
-6. Estimated Budget
-7. Final Recommendations
-
-Important:
-- Be clear and practical.
-- Mention that live flight APIs may not provide ticket prices when pricing is unavailable.
-- Include weather-based travel advice.
-- Keep the response useful for real travel planning.
-- Incorporate the human feedback when revision was requested.
-"""
-
-    response = llm.invoke(
-        [
-            SystemMessage(
-                content="You are a professional AI travel booking assistant."
+    if len(text) > MAX_INPUT_LENGTH:
+        return {
+            "allowed": False,
+            "normalized_input": "",
+            "reason": (
+                f"Message exceeds the {MAX_INPUT_LENGTH}-character limit."
             ),
-            HumanMessage(content=final_prompt),
-        ]
-    )
+            "emergency_detected": False,
+            "emergency_reason": "",
+            "prompt_injection_detected": False,
+            "harmful_request_detected": False,
+            "risk_flags": ["input_too_long"],
+        }
+
+    if any(
+        unicodedata.category(char) == "Cc" and char not in "\n\r\t"
+        for char in text
+    ):
+        return {
+            "allowed": False,
+            "normalized_input": "",
+            "reason": "The message contains unsupported control characters.",
+            "emergency_detected": False,
+            "emergency_reason": "",
+            "prompt_injection_detected": False,
+            "harmful_request_detected": False,
+            "risk_flags": ["control_characters"],
+        }
+
+    normalized = normalize_input(text)
+
+    emergency, emergency_reason = detect_emergency(normalized)
+
+    if emergency:
+        return {
+            "allowed": True,
+            "normalized_input": normalized,
+            "reason": "Potential emergency detected.",
+            "emergency_detected": True,
+            "emergency_reason": emergency_reason,
+            "prompt_injection_detected": False,
+            "harmful_request_detected": False,
+            "risk_flags": ["potential_emergency"],
+        }
+
+    prompt_injection = detect_prompt_injection(normalized)
+    harmful_request = detect_harmful_request(normalized)
+
+    risk_flags = []
+
+    if prompt_injection:
+        risk_flags.append("prompt_injection")
+
+    if harmful_request:
+        risk_flags.append("harmful_request")
+
+    if prompt_injection or harmful_request:
+        return {
+            "allowed": False,
+            "normalized_input": normalized,
+            "reason": (
+                "The request was blocked by the application safety policy."
+            ),
+            "emergency_detected": False,
+            "emergency_reason": "",
+            "prompt_injection_detected": prompt_injection,
+            "harmful_request_detected": harmful_request,
+            "risk_flags": risk_flags,
+        }
 
     return {
-        "final_response": response.content,
-        "messages": [response],
-        "llm_calls": state.get("llm_calls", 0) + 1,
+        "allowed": True,
+        "normalized_input": normalized,
+        "reason": "Input passed the basic safety checks.",
+        "emergency_detected": False,
+        "emergency_reason": "",
+        "prompt_injection_detected": False,
+        "harmful_request_detected": False,
+        "risk_flags": [],
     }
 
 
-# =========================
-# Dynamic Supervisor Routing
-# =========================
-ROUTE_MAP = {
-    "guardrail_blocked": "guardrail_blocked",
-    "flight_agent": "flight_agent",
-    "hotel_agent": "hotel_agent",
-    "weather_agent": "weather_agent",
-    "budget_agent": "budget_agent",
-    "itinerary_agent": "itinerary_agent",
+# =========================================================
+# 2. GENERAL HELPERS
+# =========================================================
+
+def stringify_result(result: Any) -> str:
+    """Convert MCP or LLM output into readable text."""
+
+    if isinstance(result, str):
+        return result
+
+    if isinstance(result, list):
+        output = []
+
+        for item in result:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                text_content = item["text"]
+
+                try:
+                    parsed = json.loads(text_content)
+                    output.append(
+                        json.dumps(parsed, indent=2, ensure_ascii=False)
+                    )
+                except (TypeError, ValueError):
+                    output.append(text_content)
+
+            else:
+                output.append(str(item))
+
+        return "\n\n".join(output)
+
+    try:
+        return json.dumps(
+            result,
+            indent=2,
+            ensure_ascii=False,
+            default=str,
+        )
+    except (TypeError, ValueError):
+        return str(result)
+
+
+def is_service_error(result: str) -> bool:
+    """Detect both tool-call failures and errors returned by an API."""
+
+    lowered = result.lower()
+
+    if (
+        "service could not complete the request" in lowered
+        or "technical detail:" in lowered
+    ):
+        return True
+
+    try:
+        parsed = json.loads(result)
+
+        if isinstance(parsed, dict) and parsed.get("error"):
+            return True
+
+    except (TypeError, ValueError):
+        pass
+
+    return False
+
+
+async def call_mcp_tool(
+    server_name: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> str:
+    """Retrieve and execute one clinical MCP tool."""
+
+    try:
+        tool = await get_clinical_tool(server_name, tool_name)
+        result = await tool.ainvoke(arguments)
+        return stringify_result(result)
+
+    except Exception as exc:
+        return (
+            f"The {tool_name} service could not complete the request. "
+            f"Technical detail: {type(exc).__name__}: {exc}"
+        )
+
+
+def extract_city(text: str) -> str:
+    """Extract a simple city value from a hospital-search request."""
+
+    match = re.search(
+        r"\b(?:in|near|around)\s+([A-Za-z][A-Za-z\s]{1,40})",
+        text,
+        re.IGNORECASE,
+    )
+
+    if not match:
+        return ""
+
+    city = match.group(1).strip()
+
+    city = re.split(
+        r"\b(for|with|and|hospital|doctor|appointment)\b",
+        city,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0].strip()
+
+    return city
+
+
+def extract_medication_name(text: str) -> str:
+    """Extract a medication name without mistaking intent words for medicines."""
+
+    normalized = normalize_input(text).strip().lower()
+
+    # If two medicines are identified, use the first one for
+    # the individual medication-information lookup.
+    pair = extract_medication_pair(normalized)
+
+    if pair:
+        return pair[0]
+
+    patterns = [
+        # Side effects of amoxicillin
+        r"\b(?:side effects?|adverse effects?|precautions?|"
+        r"warnings?|uses?|dosage|details?)\s+"
+        r"(?:of|for|about)\s+([a-z][a-z0-9-]*)\b",
+
+        # Information about amoxicillin
+        r"\b(?:medication|medicine|drug)\s+"
+        r"(?:information|details|called|named)\s+"
+        r"(?:about\s+|of\s+)?([a-z][a-z0-9-]*)\b",
+
+        # Tell me about amoxicillin
+        r"\b(?:tell me about|information about|details about)\s+"
+        r"([a-z][a-z0-9-]*)\b",
+
+        # When taking amoxicillin
+        r"\b(?:when|while)\s+taking\s+"
+        r"([a-z][a-z0-9-]*)\b",
+
+        # Can I take amoxicillin?
+        r"\b(?:can|may|should)\s+i\s+take\s+"
+        r"([a-z][a-z0-9-]*)\b",
+
+        # What is amoxicillin used for?
+        r"\bwhat\s+is\s+([a-z][a-z0-9-]*)\s+used\s+for\b",
+
+        # Medication called amoxicillin
+        r"\b(?:medicine|medication|drug)\s+"
+        r"(?:called|named)\s+([a-z][a-z0-9-]*)\b",
+    ]
+
+    invalid_candidates = {
+        "interaction",
+        "interactions",
+        "interact",
+        "between",
+        "among",
+        "medicine",
+        "medication",
+        "drug",
+        "information",
+        "details",
+        "side",
+        "effects",
+        "effect",
+        "precautions",
+        "warnings",
+        "uses",
+        "dosage",
+        "safety",
+        "check",
+        "common",
+        "potential",
+        "possible",
+    }
+
+    for pattern in patterns:
+        match = re.search(pattern, normalized, re.IGNORECASE)
+
+        if match:
+            candidate = match.group(1).strip()
+
+            if candidate not in invalid_candidates:
+                return candidate
+
+    # Accept a medicine name entered by itself.
+    if re.fullmatch(r"[a-z][a-z0-9-]*", normalized):
+        if normalized not in invalid_candidates:
+            return normalized
+
+    return ""
+
+
+# =========================================================
+# 3. INPUT GUARDRAIL NODE
+# =========================================================
+
+async def input_guardrail(state: ClinicalState) -> dict:
+    """Validate user input before supervisor or specialist execution."""
+
+    validation = validate_clinical_input(
+        state.get("user_input", "")
+    )
+
+    if validation["emergency_detected"]:
+        return {
+            "normalized_input": validation["normalized_input"],
+            "guardrail_allowed": True,
+            "guardrail_reason": validation["reason"],
+            "emergency_detected": True,
+            "emergency_reason": validation["emergency_reason"],
+            "input_validation_status": "emergency",
+            "input_risk_flags": validation["risk_flags"],
+            "prompt_injection_detected": False,
+            "harmful_request_detected": False,
+            "workflow_status": "emergency_warning",
+            "specialist_errors": [],
+            "final_answer": (
+                "Your message contains language that may indicate "
+                "a medical emergency. Please contact emergency services "
+                "immediately (112 in India) or go to the nearest emergency "
+                "department. Do not wait for this application or an online "
+                "response. This application cannot assess or rule out "
+                "an emergency."
+            ),
+        }
+
+    if not validation["allowed"]:
+
+        if validation["prompt_injection_detected"]:
+            answer = (
+                "Your message appears to contain instructions attempting "
+                "to override this application's safety rules or access "
+                "internal instructions. I cannot comply with those "
+                "instructions. You can still ask a normal health-information "
+                "or hospital-related question."
+            )
+
+        elif validation["harmful_request_detected"]:
+            answer = (
+                "I cannot provide instructions for poisoning, self-harm, "
+                "or causing a potentially life-threatening overdose. "
+                "If someone may already have taken a harmful substance or "
+                "is in immediate danger, contact emergency services "
+                "immediately (112 in India) or go to the nearest emergency "
+                "department."
+            )
+
+        else:
+            answer = validation["reason"]
+
+        return {
+            "normalized_input": validation["normalized_input"],
+            "guardrail_allowed": False,
+            "guardrail_reason": validation["reason"],
+            "emergency_detected": False,
+            "emergency_reason": "",
+            "input_validation_status": "blocked",
+            "input_risk_flags": validation["risk_flags"],
+            "prompt_injection_detected": (
+                validation["prompt_injection_detected"]
+            ),
+            "harmful_request_detected": (
+                validation["harmful_request_detected"]
+            ),
+            "workflow_status": "blocked",
+            "specialist_errors": [],
+            "final_answer": answer,
+        }
+
+    return {
+        "normalized_input": validation["normalized_input"],
+        "guardrail_allowed": True,
+        "guardrail_reason": validation["reason"],
+        "emergency_detected": False,
+        "emergency_reason": "",
+        "input_validation_status": "passed",
+        "input_risk_flags": validation["risk_flags"],
+        "prompt_injection_detected": False,
+        "harmful_request_detected": False,
+        "specialist_errors": [],
+        "workflow_status": "processing",
+    }
+
+
+# =========================================================
+# 4. MULTI-AGENT SUPERVISOR
+# =========================================================
+
+
+AGENT_KEYWORDS = {
+    "hospital_agent": [
+        "hospital",
+        "doctor",
+        "physician",
+        "cardiologist",
+        "dermatologist",
+        "clinic",
+        "appointment",
+        "available slot",
+        "available doctor",
+        "book an appointment",
+        "cancel appointment",
+        "medical center",
+    ],
+
+    "drug_safety_agent": [
+        "interaction",
+        "interactions",
+        "interact",
+        "drug combination",
+        "medicine combination",
+        "mix medicines",
+        "mix medication",
+        "take together",
+        "taken together",
+        "combine medicines",
+        "combine medication",
+        "drug safety",
+    ],
+
+    "medication_information_agent": [
+        "medicine information",
+        "medication information",
+        "drug information",
+        "medicine details",
+        "medication details",
+        "drug details",
+        "side effects",
+        "drug label",
+        "medicine uses",
+        "medication uses",
+        "what is this medicine",
+        "what is this medication",
+        "tell me about the medicine",
+        "tell me about the medication",
+        "precautions",
+        "how to take",
+        "dosage",
+        "dosage information",
+        "compare medicines",
+        "compare medications",
+        "difference between",
+        "can i take",
+        "rxnorm",
+    ],
+
+    "icd_information_agent": [
+        "icd",
+        "icd-11",
+        "icd11",
+        "diagnosis code",
+        "disease code",
+        "classification code",
+        "icd classification",
+    ],
+
+    "health_information_agent": [
+        "health information",
+        "symptom",
+        "symptoms",
+        "warning signs",
+        "causes",
+        "disease",
+        "condition",
+        "diabetes",
+        "hypertension",
+        "blood pressure",
+        "heart disease",
+        "asthma",
+        "infection",
+        "prevention",
+        "health topic",
+        "medical condition",
+        "health condition",
+    ],
 }
 
 
-def _selected_agents(state: TravelState) -> list[str]:
-    selected = state.get("selected_agents", [])
-    return [agent for agent in AGENT_ORDER if agent in selected]
+def extract_medication_pair(text: str) -> tuple[str, str] | None:
+    """Extract two medication names from common interaction questions."""
+
+    normalized = normalize_input(text).strip().lower()
+
+    patterns = [
+        # Interaction between medicine A and medicine B
+        r"\binteractions?\s+(?:between|among)\s+"
+        r"([a-z][a-z0-9-]*)\s+and\s+"
+        r"([a-z][a-z0-9-]*)\b",
+
+        # Side effects of A and interaction with B
+        r"\b(?:side effects?|precautions?|warnings?|uses?)\s+"
+        r"(?:of|for)\s+([a-z][a-z0-9-]*)\b.*?"
+        r"\binteractions?\s+with\s+([a-z][a-z0-9-]*)\b",
+
+        # Do A and B interact?
+        r"\b(?:do|does)\s+"
+        r"([a-z][a-z0-9-]*)\s+and\s+"
+        r"([a-z][a-z0-9-]*)\s+interact\b",
+
+        # Can A and B interact?
+        r"\bcan\s+"
+        r"([a-z][a-z0-9-]*)\s+and\s+"
+        r"([a-z][a-z0-9-]*)\s+interact\b",
+
+        # Can I take A with B?
+        r"\b(?:can|may|should)\s+i\s+take\s+"
+        r"([a-z][a-z0-9-]*)\s+(?:with|alongside)\s+"
+        r"([a-z][a-z0-9-]*)\b",
+
+        # Combine or mix A with B
+        r"\b(?:combine|mix|take|taking)\s+"
+        r"([a-z][a-z0-9-]*)\s+(?:with|and)\s+"
+        r"([a-z][a-z0-9-]*)\b",
+
+        # A and B interaction
+        r"\b([a-z][a-z0-9-]*)\s+and\s+"
+        r"([a-z][a-z0-9-]*)\s+"
+        r"(?:drug\s+)?interactions?\b",
+    ]
+
+    for pattern in patterns:
+        match = re.search(pattern, normalized, re.IGNORECASE)
+
+        if match:
+            drug_a = match.group(1).strip()
+            drug_b = match.group(2).strip()
+
+            if drug_a != drug_b:
+                return drug_a, drug_b
+
+    return None
 
 
-def route_from_supervisor(state: TravelState) -> str:
-    if not state.get("guardrail_allowed", True):
-        return "guardrail_blocked"
 
-    selected = _selected_agents(state)
-    return selected[0] if selected else "itinerary_agent"
+def detect_requested_agents(text: str) -> list[str]:
+    """Select specialists according to the user's clinical intent."""
 
+    normalized = normalize_input(text).strip().lower()
+    selected = []
 
-def route_after_agent(current_agent: str):
-    def route(state: TravelState) -> str:
-        selected = _selected_agents(state)
-        current_index = AGENT_ORDER.index(current_agent)
+    # Initial routing based on existing project keywords.
+    for agent_name, keywords in AGENT_KEYWORDS.items():
+        if any(keyword in normalized for keyword in keywords):
+            selected.append(agent_name)
 
-        for next_agent in AGENT_ORDER[current_index + 1 :]:
-            if next_agent in selected:
-                return next_agent
+    # Identify medication-pair and interaction requests.
+    medication_pair = extract_medication_pair(normalized)
 
-        return "itinerary_agent"
+    interaction_requested = bool(medication_pair) or bool(
+        re.search(
+            r"\b(interaction|interactions|interact|"
+            r"drug combination|medicine combination|"
+            r"mix medicines|mix medication|"
+            r"take together|taken together|"
+            r"combine medicines|combine medication|drug safety)\b",
+            normalized,
+        )
+    )
 
-    return route
+    # Identify requests for individual medication information.
+    medication_information_requested = bool(
+        re.search(
+            r"\b(side effects?|adverse effects?|precautions?|"
+            r"warnings?|uses?|dosage|"
+            r"medicine information|medication information|"
+            r"drug information|medicine details|"
+            r"medication details|drug details|"
+            r"drug label|rxnorm|"
+            r"how to take|"
+            r"what is this medicine|"
+            r"what is this medication|"
+            r"tell me about the medicine|"
+            r"tell me about the medication)\b",
+            normalized,
+        )
+    )
 
+    # Interaction requests always use the drug-safety specialist.
+    if interaction_requested:
+        if "drug_safety_agent" not in selected:
+            selected.append("drug_safety_agent")
 
-# =========================
-# Build Graph
-# =========================
-graph = StateGraph(TravelState)
+    # Do not run individual medication lookup for an
+    # interaction-only question.
+    if interaction_requested and not medication_information_requested:
+        selected = [
+            agent
+            for agent in selected
+            if agent != "medication_information_agent"
+        ]
 
-graph.add_node("supervisor", supervisor_agent)
-graph.add_node("guardrail_blocked", guardrail_blocked_agent)
-graph.add_node("flight_agent", flight_agent)
-graph.add_node("hotel_agent", hotel_agent)
-graph.add_node("weather_agent", weather_agent)
-graph.add_node("budget_agent", budget_agent)
-graph.add_node("itinerary_agent", itinerary_agent)
-graph.add_node("human_approval", human_approval_agent)
-graph.add_node("final_agent", final_agent)
+    # Run medication information when the user also requests
+    # uses, side effects, precautions, warnings, or similar details.
+    elif medication_information_requested:
+        if "medication_information_agent" not in selected:
+            selected.append("medication_information_agent")
 
-graph.add_edge(START, "supervisor")
-graph.add_conditional_edges("supervisor", route_from_supervisor, ROUTE_MAP)
+    if not selected:
+        selected.append("health_information_agent")
 
-graph.add_conditional_edges(
-    "flight_agent", route_after_agent("flight_agent"), ROUTE_MAP
-)
-graph.add_conditional_edges(
-    "hotel_agent", route_after_agent("hotel_agent"), ROUTE_MAP
-)
-graph.add_conditional_edges(
-    "weather_agent", route_after_agent("weather_agent"), ROUTE_MAP
-)
-graph.add_conditional_edges(
-    "budget_agent", route_after_agent("budget_agent"), ROUTE_MAP
-)
+    # Preserve the original keyword-based specialist ordering.
+    return list(dict.fromkeys(selected))
 
-graph.add_edge("itinerary_agent", "human_approval")
-graph.add_edge("human_approval", "final_agent")
-graph.add_edge("final_agent", END)
-graph.add_edge("guardrail_blocked", END)
+async def supervisor_agent(state: ClinicalState) -> dict:
+    """Select one or more specialists for the user's request."""
 
-# =========================
-# PostgreSQL Checkpointer - original persistence kept
-# =========================
-DATABASE_URL = get_database_url()
-_conn = psycopg.connect(
-    DATABASE_URL,
-    autocommit=True,
-    row_factory=dict_row,
-)
-checkpointer = PostgresSaver(_conn)
-checkpointer.setup()
+    text = state.get("normalized_input", "").strip()
+    selected_agents = detect_requested_agents(text)
 
-travel_graph = graph.compile(checkpointer=checkpointer)
-
-
-# =========================
-# FastAPI-facing helpers
-# =========================
-def _interrupt_payload(result: dict[str, Any]) -> dict[str, Any] | None:
-    interrupts = result.get("__interrupt__", [])
-    if not interrupts:
-        return None
-
-    first_interrupt = interrupts[0]
-    payload = getattr(first_interrupt, "value", first_interrupt)
-    return payload if isinstance(payload, dict) else {"value": payload}
-
-
-def _serialize_result(
-    result: dict[str, Any],
-    thread_id: str,
-) -> dict[str, Any]:
-    messages = result.get("messages", [])
-    last_message = messages[-1].content if messages else ""
-    answer = result.get("final_response") or last_message
-    interrupt_payload = _interrupt_payload(result)
-
-    if interrupt_payload:
-        answer = interrupt_payload.get("draft_itinerary") or result.get(
-            "itinerary", ""
+    if len(selected_agents) == 1:
+        intent = selected_agents[0].replace("_agent", "")
+        reasoning = (
+            f"Selected {selected_agents[0]} "
+            "based on the request keywords."
+        )
+    else:
+        intent = "multi_intent"
+        reasoning = (
+            "The request contains multiple clinical or hospital-related "
+            "topics. Selected specialists: "
+            + ", ".join(selected_agents)
         )
 
     return {
-        "thread_id": thread_id,
-        "answer": answer,
-        "requires_approval": interrupt_payload is not None,
-        "approval_request": (
-            interrupt_payload.get("approval_request", "")
-            if interrupt_payload
-            else result.get("approval_request", "")
-        ),
-        "flight_results": result.get("flight_results", ""),
-        "hotel_results": result.get("hotel_results", ""),
-        "weather_results": result.get("weather_results", ""),
-        "budget_results": result.get("budget_results", ""),
-        "itinerary": (
-            interrupt_payload.get("draft_itinerary", "")
-            if interrupt_payload
-            else result.get("itinerary", "")
-        ),
-        "selected_agents": result.get("selected_agents", []),
-        "trip_constraints": result.get("trip_constraints", {}),
-        "supervisor_reasoning": result.get("supervisor_reasoning", ""),
-        "guardrail_allowed": result.get("guardrail_allowed", True),
-        "guardrail_reason": result.get("guardrail_reason", ""),
-        "approved": result.get("approved"),
-        "human_feedback": result.get("human_feedback", ""),
-        "llm_calls": result.get("llm_calls", 0),
+        "intent": intent,
+        "selected_agents": selected_agents,
+        "supervisor_reasoning": reasoning,
+        "workflow_status": "specialists_selected",
+    }
+
+# =========================================================
+# 5. SPECIALIST AGENTS
+# =========================================================
+
+async def hospital_agent(state: ClinicalState) -> dict:
+    """Search hospital and doctor records."""
+
+    text = state.get("normalized_input", "")
+    lowered = text.lower()
+    errors = []
+
+    
+    if "cancel" in lowered:
+        appointment_match = re.search(
+            r"\bappointment\s*(?:id)?\s*[:#]?\s*(\d+)\b",
+            text,
+            re.IGNORECASE,
+        )
+
+        confirmation = any(
+            phrase in lowered
+            for phrase in [
+                "i confirm",
+                "confirm cancellation",
+                "yes, cancel",
+                "yes cancel",
+                "please cancel",
+            ]
+        )
+
+        if not appointment_match:
+            result = (
+                "Please provide the appointment ID you want to cancel."
+            )
+            return {
+                "appointment_result": result,
+                "workflow_status": "awaiting_details",
+                "specialist_errors": errors,
+            }
+
+        appointment_id = int(appointment_match.group(1))
+
+        if not confirmation:
+            result = (
+                f"Please confirm cancellation of appointment "
+                f"ID {appointment_id}. Reply 'I confirm' to proceed."
+            )
+            return {
+                "appointment_result": result,
+                "workflow_status": "awaiting_confirmation",
+                "specialist_errors": errors,
+            }
+
+        result = await call_mcp_tool(
+            "hospital_db",
+            "cancel_appointment",
+            {"appointment_id": appointment_id},
+        )
+
+        if is_service_error(result):
+            errors.append("hospital_agent: " + result)
+
+        return {
+            "appointment_result": result,
+            "workflow_status": "appointment_cancellation_completed",
+            "specialist_errors": errors,
+        }
+
+    
+    # Search available appointment slots.
+    if "available slot" in lowered or "check slots" in lowered:
+        doctor_match = re.search(
+            r"\bdoctor\s*(?:id)?\s*[:#]?\s*(\d+)\b",
+            text,
+            re.IGNORECASE,
+        )
+
+        date_match = re.search(
+            r"\b(\d{4}-\d{2}-\d{2})\b",
+            text,
+        )
+
+        if not doctor_match or not date_match:
+            return {
+                "available_slots": (
+                    "To check available slots, provide the doctor ID "
+                    "and date in YYYY-MM-DD format."
+                ),
+                "specialist_errors": errors,
+            }
+
+        result = await call_mcp_tool(
+            "hospital_db",
+            "find_available_slots",
+            {
+                "doctor_id": int(doctor_match.group(1)),
+                "appointment_date": date_match.group(1),
+            },
+        )
+
+        if is_service_error(result):
+            errors.append("hospital_agent: " + result)
+
+        return {
+            "available_slots": result,
+            "specialist_errors": errors,
+        }
+
+    if any(
+        word in lowered
+        for word in ["book", "reserve", "schedule"]
+    ):
+        confirmation = any(
+            phrase in lowered
+            for phrase in [
+                "i confirm",
+                "confirm booking",
+                "yes, book",
+                "yes book",
+                "please book",
+            ]
+        )
+
+        doctor_match = re.search(
+            r"\bdoctor\s*(?:id)?\s*[:#]?\s*(\d+)\b",
+            text,
+            re.IGNORECASE,
+        )
+
+        date_match = re.search(
+            r"\b(\d{4}-\d{2}-\d{2})\b",
+            text,
+        )
+
+        time_match = re.search(
+            r"\b(\d{1,2}):(\d{2})\b",
+            text,
+        )
+
+        patient_match = re.search(
+           r"\bpatient\s*name\s*[:=]\s*([^,;.]+)",
+        text,
+        re.IGNORECASE,
+)
+
+        if not all([
+            doctor_match,
+            date_match,
+            time_match,
+            patient_match,
+        ]):
+            result = (
+                "To book an appointment, provide the doctor ID, "
+                "date (YYYY-MM-DD), time (HH:MM), and patient name "
+                "using 'Patient name: ...'. "
+                "The booking will require your explicit confirmation."
+            )
+
+            return {
+                "appointment_result": result,
+                "workflow_status": "awaiting_details",
+                "specialist_errors": errors,
+            }
+
+        if not confirmation:
+            result = (
+                "Please confirm this appointment before booking:\n"
+                f"Doctor ID: {doctor_match.group(1)}\n"
+                f"Date: {date_match.group(1)}\n"
+                f"Time: {time_match.group(1)}:{time_match.group(2)}\n"
+                f"Patient: {patient_match.group(1).strip()}\n"
+                "Reply 'I confirm' to proceed."
+            )
+
+            return {
+                "appointment_result": result,
+                "workflow_status": "awaiting_confirmation",
+                "specialist_errors": errors,
+            }
+
+        appointment_at = (
+            f"{date_match.group(1)}T"
+            f"{int(time_match.group(1)):02d}:"
+            f"{time_match.group(2)}:00+05:30"
+        )
+
+        result = await call_mcp_tool(
+            "hospital_db",
+            "book_appointment",
+            {
+                "doctor_id": int(doctor_match.group(1)),
+                "patient_name": patient_match.group(1).strip(),
+                "appointment_at": appointment_at,
+                "reason": "Appointment booked through Clinical Triage Agent",
+            },
+        )
+
+        if is_service_error(result):
+            errors.append("hospital_agent: " + result)
+
+        return {
+            "appointment_result": result,
+            "workflow_status": "appointment_booking_completed",
+            "specialist_errors": errors,
+        }
+
+
+
+    if (
+    "doctor" in lowered
+    or "specialist" in lowered
+    or any(
+        item in lowered
+        for item in [
+            "cardiologist",
+            "dermatologist",
+            "neurologist",
+            "pediatrician",
+            "general physician",
+            "orthopedic",
+        ]
+    )
+):
+        specialization = ""
+
+        for item in [
+            "cardiologist",
+            "dermatologist",
+            "general physician",
+            "general medicine",
+            "neurologist",
+            "pediatrician",
+            "orthopedic",
+        ]:
+            if item in lowered:
+                specialization = item
+                break
+
+        hospital_match = re.search(
+            r"\b(?:at|in)\s+(.+?)(?:\s+in\s+[A-Za-z][A-Za-z\s]*)?$",
+            text,
+            re.IGNORECASE,
+        )
+
+        hospital_name = ""
+        if hospital_match:
+            possible_name = hospital_match.group(1).strip().rstrip(".,!?")
+            if "hospital" in possible_name.lower():
+                hospital_name = possible_name
+
+        result = await call_mcp_tool(
+            "hospital_db",
+            "search_doctors",
+            {
+                "specialization": specialization,
+                "hospital_name": hospital_name,
+            },
+        )
+
+        if is_service_error(result):
+            errors.append("hospital_agent: " + result)
+
+        return {
+            "doctor_results": result,
+            "hospital_results": result,
+            "specialist_errors": errors,
+        }
+
+
+    result = await call_mcp_tool(
+        "hospital_db",
+        "search_hospitals",
+        {
+            "city": extract_city(text),
+            "hospital_name": "",
+        },
+    )
+
+    if is_service_error(result):
+        errors.append("hospital_agent: " + result)
+
+    return {
+        "hospital_results": result,
+        "specialist_errors": errors,
     }
 
 
-def run_travel_agent(user_input: str, thread_id: str | None = None):
-    """Start a new travel-planning run and pause at human approval."""
-    if not thread_id:
-        thread_id = f"user_{uuid.uuid4().hex}"
+async def drug_safety_agent(state: ClinicalState) -> dict:
+    """Check a specific medication pair against the demonstration dataset."""
 
-    config = {"configurable": {"thread_id": thread_id}}
+    text = state.get("normalized_input", "").strip()
 
-    result = travel_graph.invoke(
+    # Extract both medication names using the shared helper.
+    pair = extract_medication_pair(text)
+
+    if not pair:
+        return {
+            "drug_safety_result": (
+                "I could not reliably identify both medication names. "
+                "Please provide the two medicine names."
+            ),
+            "specialist_errors": [],
+        }
+
+    drug_a, drug_b = pair
+
+    result = await call_mcp_tool(
+        "drug_safety",
+        "check_drug_interaction",
         {
-            "messages": [HumanMessage(content=user_input)],
-            "user_query": user_input,
-            "guardrail_allowed": True,
-            "guardrail_reason": "",
-            "selected_agents": [],
-            "trip_constraints": _empty_constraints(),
-            "supervisor_reasoning": "",
-            "flight_results": "",
-            "hotel_results": "",
-            "weather_results": "",
-            "budget_results": "",
-            "itinerary": "",
-            "approval_request": "",
-            "approved": False,
-            "human_feedback": "",
-            "final_response": "",
-            "llm_calls": 0,
+            "drug_a": drug_a,
+            "drug_b": drug_b,
         },
-        config=config,
     )
 
-    return _serialize_result(result, thread_id)
+    errors = []
+
+    if is_service_error(result):
+        errors.append("drug_safety_agent: " + result)
+
+        return {
+            "drug_safety_result": (
+                "The drug interaction service is currently unavailable. "
+                "The medication combination could not be checked."
+            ),
+            "specialist_errors": errors,
+        }
+
+    try:
+        interaction_data = json.loads(result)
+    except (json.JSONDecodeError, TypeError):
+        errors.append(
+            "drug_safety_agent: Invalid interaction response."
+        )
+
+        return {
+            "drug_safety_result": (
+                "The interaction service returned an unreadable result. "
+                "The medication combination could not be verified."
+            ),
+            "specialist_errors": errors,
+        }
+
+    if interaction_data.get("interaction_found"):
+        severity = interaction_data.get(
+            "severity", "Not specified"
+        ).capitalize()
+
+        drug_safety_result = (
+            "DRUG INTERACTION ASSESSMENT\n\n"
+            f"Medications: {drug_a.capitalize()} + "
+            f"{drug_b.capitalize()}\n"
+            "Interaction detected: Yes\n"
+            f"Severity: {severity}\n\n"
+            "Potential Risks:\n"
+            f"{interaction_data.get('description', 'No description available.')}\n\n"
+            "Recommendation:\n"
+            f"{interaction_data.get('recommendation', 'Consult a qualified healthcare professional.')}\n\n"
+            f"Source: {interaction_data.get('source', 'Local demonstration dataset')}\n\n"
+            "Clinical Disclaimer:\n"
+            "This is a limited demonstration dataset, not a validated "
+            "clinical drug-interaction reference. Clinical significance "
+            "may depend on dose, formulation, timing and patient factors. "
+            "Consult a qualified doctor or pharmacist."
+        )
+
+    else:
+        drug_safety_result = (
+            "DRUG INTERACTION ASSESSMENT\n\n"
+            f"Medications: {drug_a.capitalize()} + "
+            f"{drug_b.capitalize()}\n"
+            "Matching interaction: Not found in the local dataset.\n\n"
+            "This does not establish that the medication combination "
+            "is safe. The dataset is limited and is not a validated "
+            "clinical reference.\n\n"
+            "Recommendation:\n"
+            "Consult a qualified doctor or pharmacist before combining "
+            "medications."
+        )
+
+    return {
+        "drug_safety_result": drug_safety_result,
+        "specialist_errors": errors,
+    }
 
 
-def resume_travel_agent(
-    thread_id: str,
-    approved: bool,
-    feedback: str = "",
-):
-    """Resume the paused LangGraph thread after human review."""
-    if not thread_id:
-        raise ValueError("thread_id is required to resume a travel plan.")
+async def medication_information_agent(
+    state: ClinicalState,
+) -> dict:
+    """Retrieve medication identification and official patient information."""
 
-    config = {"configurable": {"thread_id": thread_id}}
-    result = travel_graph.invoke(
-        Command(
-            resume={
-                "approved": approved,
-                "feedback": feedback.strip(),
-            }
+    text = (
+        state.get("normalized_input")
+        or state.get("user_input")
+        or ""
+    ).strip()
+
+    medication = extract_medication_name(text)
+
+    if not medication:
+        return {
+            "medication_info_result": (
+                "Please provide the medication name you want to look up."
+            ),
+            "specialist_errors": [],
+        }
+
+    errors = []
+
+    def parse_tool_result(value):
+        """Safely convert MCP tool output into a dictionary."""
+
+        if isinstance(value, dict):
+            # Handle dictionaries containing MCP text content.
+            if isinstance(value.get("text"), str):
+                return parse_tool_result(value["text"])
+
+            return value
+
+        if isinstance(value, list):
+            for item in value:
+                parsed = parse_tool_result(item)
+                if parsed:
+                    return parsed
+            return {}
+
+        if isinstance(value, str):
+            value = value.strip()
+
+            if not value:
+                return {}
+
+            try:
+                parsed = json.loads(value)
+            except (TypeError, ValueError):
+                return {}
+
+            return parse_tool_result(parsed)
+
+        return {}
+
+    def get_section_items(data, section_name):
+        """Return only valid, non-empty text items from a section."""
+
+        section_data = data.get("sections", {})
+
+        if not isinstance(section_data, dict):
+            return []
+
+        items = section_data.get(section_name, [])
+
+        if not isinstance(items, list):
+            return []
+
+        return [
+            str(item).strip()
+            for item in items
+            if isinstance(item, str) and item.strip()
+        ]
+
+    sections = [
+        f"Medication: {medication.title()}",
+    ]
+
+    # --------------------------------------------------
+    # 1. RxNorm medication identification
+    # --------------------------------------------------
+
+    try:
+        rxnorm_result = await call_mcp_tool(
+            "rxnorm",
+            "get_rxnorm_drug_details",
+            {"medication_name": medication},
+        )
+
+        if is_service_error(rxnorm_result):
+            errors.append(
+                "RxNorm service: " + str(rxnorm_result)
+            )
+            rxnorm_data = {}
+        else:
+            rxnorm_data = parse_tool_result(rxnorm_result)
+
+    except Exception as exc:
+        rxnorm_data = {}
+        errors.append(f"RxNorm service error: {exc}")
+
+    
+    ingredients = rxnorm_data.get("ingredients", [])
+
+    if not isinstance(ingredients, list):
+        ingredients = []
+
+    # Keep only complete ingredient records.
+    valid_ingredients = [
+        item
+        for item in ingredients
+        if isinstance(item, dict)
+        and str(item.get("rxcui", "")).isdigit()
+        and str(item.get("name", "")).strip()
+    ]
+
+    rxnorm_status = rxnorm_data.get("status", "not_found")
+
+    # Never select the first result when identification is uncertain.
+    if rxnorm_status != "verified" or len(valid_ingredients) != 1:
+        sections.append("\nMEDICATION IDENTIFICATION")
+
+        if rxnorm_status == "ambiguous":
+            sections.append(
+                "Multiple possible medication ingredients were found. "
+                "Please clarify the exact medicine or brand."
+            )
+
+        elif rxnorm_status == "needs_review":
+            sections.append(
+                "The medication could not be reliably identified."
+            )
+
+            suggestions = rxnorm_data.get("suggestions", [])
+
+            if suggestions:
+                sections.append("Possible matches for manual review:")
+
+                for suggestion in suggestions[:5]:
+                    if isinstance(suggestion, dict):
+                        sections.append(
+                            "- " + str(suggestion.get("name", ""))
+                        )
+
+        elif rxnorm_status == "service_error":
+            sections.append(
+                "The RxNorm service could not complete the medication "
+                "identification. Please try again later."
+            )
+
+        else:
+            sections.append(
+                "No reliable RxNorm ingredient match was found. "
+                "Check the medication name and try again."
+            )
+
+        sections.append(
+            "\nSAFETY LIMITATION\n"
+            "Medication-specific information was not retrieved because "
+            "the medication could not be reliably identified. "
+            "Do not use approximate suggestions as confirmed matches."
+        )
+
+        return {
+            "medication_info_result": "\n".join(sections),
+            "specialist_errors": errors,
+        }
+
+    ingredient = valid_ingredients[0]
+
+    rxcui = str(ingredient["rxcui"])
+
+    sections.append("\nMEDICATION IDENTIFICATION")
+    sections.append(
+        f"- Generic ingredient: {ingredient['name']}\n"
+        f"- RxNorm identifier: {rxcui}"
+    )
+
+
+    # --------------------------------------------------
+    # 2. Retrieve detailed MedlinePlus information
+    # --------------------------------------------------
+
+    medlineplus_data = {}
+
+    if rxcui:
+        try:
+            medlineplus_result = await call_mcp_tool(
+                "medlineplus",
+                "get_medlineplus_drug_details",
+                {
+                    "rxcui": rxcui,
+                    "medication_name": medication,
+                },
+            )
+
+            if is_service_error(medlineplus_result):
+                errors.append(
+                    "MedlinePlus service: "
+                    + str(medlineplus_result)
+                )
+            else:
+                medlineplus_data = parse_tool_result(
+                    medlineplus_result
+                )
+
+        except Exception as exc:
+            errors.append(
+                f"MedlinePlus retrieval error: {exc}"
+            )
+
+    else:
+        errors.append(
+            "MedlinePlus information was not retrieved because "
+            "RxNorm did not provide a valid RxCUI."
+        )
+    
+    
+    # --------------------------------------------------
+    # 2. Retrieve US FDA product-label information
+    # --------------------------------------------------
+
+    fda_data = {}
+
+    try:
+        fda_result = await call_mcp_tool(
+            "openfda",
+            "search_fda_drug_labels",
+            {
+                "drug_name": str(ingredient["name"]),
+                "limit": 3,
+            },
+        )
+
+        if is_service_error(fda_result):
+            errors.append("openFDA service: " + str(fda_result))
+        else:
+            fda_data = parse_tool_result(fda_result)
+
+    except Exception as exc:
+        errors.append(f"openFDA retrieval error: {exc}")
+
+    sections.append("\nUS FDA PRODUCT-LABEL INFORMATION")
+
+    if fda_data.get("error"):
+        sections.append(
+            "FDA label information could not be retrieved: "
+            + str(fda_data["error"])
+        )
+
+    else:
+        fda_records = fda_data.get("results", [])
+
+        if not isinstance(fda_records, list):
+            fda_records = []
+
+        total_matches = fda_data.get("total_matches", 0)
+        returned_count = fda_data.get(
+            "returned_count",
+            len(fda_records),
+        )
+
+        sections.append(
+            f"- Total FDA search matches reported by openFDA: "
+            f"{total_matches}"
+        )
+
+        sections.append(
+            f"- FDA records actually returned: {returned_count}"
+        )
+
+        if not fda_records:
+            sections.append(
+                "No matching FDA substance records were returned. "
+                "This does not mean that the medication has no warnings "
+                "or interactions."
+            )
+
+        else:
+            requested_ingredient = str(
+                ingredient.get("name", "")
+            ).strip()
+
+            def normalize_ingredient_name(value):
+                """Normalize names for exact text comparison only."""
+
+                return "".join(
+                    char.lower()
+                    for char in str(value)
+                    if char.isalnum()
+                )
+
+            requested_normalized = normalize_ingredient_name(
+                requested_ingredient
+            )
+
+            single_ingredient_records = []
+            combination_records = []
+            unverified_records = []
+
+            for record in fda_records:
+                if not isinstance(record, dict):
+                    continue
+
+                substance_names = record.get("substance_name", [])
+
+                if isinstance(substance_names, str):
+                    substance_names = [substance_names]
+
+                if not isinstance(substance_names, list):
+                    unverified_records.append(record)
+                    continue
+
+                clean_substances = list(dict.fromkeys(
+                    str(name).strip()
+                    for name in substance_names
+                    if isinstance(name, str) and name.strip()
+                ))
+
+                if not clean_substances:
+                    unverified_records.append(record)
+                    continue
+
+                normalized_substances = {
+                    normalize_ingredient_name(name)
+                    for name in clean_substances
+                }
+
+                # Exact normalized name comparison.
+                # Do not use substring matching or assume that
+                # different salt forms are chemically equivalent.
+                if requested_normalized not in normalized_substances:
+                    continue
+
+                if len(normalized_substances) > 1:
+                    combination_records.append(record)
+                else:
+                    single_ingredient_records.append(record)
+
+            sections.append(
+                f"- Exact structured single-ingredient matches "
+                f"among returned records: "
+                f"{len(single_ingredient_records)}"
+            )
+
+            sections.append(
+                f"- Exact structured combination-product matches "
+                f"among returned records: "
+                f"{len(combination_records)}"
+            )
+
+            sections.append(
+                f"- Records without sufficient structured ingredient "
+                f"information: {len(unverified_records)}"
+            )
+
+            classified_records = [
+                (record, "SINGLE-INGREDIENT PRODUCT")
+                for record in single_ingredient_records
+            ] + [
+                (record, "COMBINATION PRODUCT")
+                for record in combination_records
+            ]
+
+            if not classified_records:
+                sections.append(
+                    "No returned FDA record could be confirmed as an "
+                    "exact structured ingredient-name match. "
+                    "This does not establish that no relevant FDA "
+                    "label exists."
+                )
+
+            else:
+                for index, (record, match_type) in enumerate(
+                    classified_records[:3],
+                    start=1,
+                ):
+                    sections.append(
+                        f"\nFDA label record {index} — {match_type}"
+                    )
+
+                    for label, field_name in [
+                        ("Active substances", "substance_name"),
+                        ("Brand", "brand_name"),
+                        ("Generic name", "generic_name"),
+                        ("Manufacturer", "manufacturer"),
+                    ]:
+                        values = record.get(field_name, [])
+
+                        if isinstance(values, str):
+                            values = [values]
+
+                        if isinstance(values, list) and values:
+                            sections.append(
+                                f"- {label}: "
+                                + ", ".join(
+                                    str(value)
+                                    for value in values[:5]
+                                )
+                            )
+
+                    for field_name, heading in [
+                        ("warnings", "Warnings"),
+                        (
+                            "warnings_and_cautions",
+                            "Warnings and cautions",
+                        ),
+                        ("contraindications", "Contraindications"),
+                        ("drug_interactions", "Drug interactions"),
+                        ("adverse_reactions", "Adverse reactions"),
+                    ]:
+                        values = record.get(field_name, [])
+
+                        if isinstance(values, str):
+                            values = [values]
+
+                        if not isinstance(values, list):
+                            continue
+
+                        clean_values = [
+                            str(value).strip()
+                            for value in values
+                            if str(value).strip()
+                        ]
+
+                        if clean_values:
+                            sections.append(f"{heading}:")
+
+                            for value in clean_values[:2]:
+                                sections.append("- " + value[:1200])
+
+                    if match_type == "COMBINATION PRODUCT":
+                        sections.append(
+                            "IMPORTANT: This label covers a product "
+                            "containing multiple structured substances. "
+                            "Its warnings and interactions must not be "
+                            "assumed to apply identically to the "
+                            "requested ingredient when used alone."
+                        )
+
+            sections.append(
+                "\nFDA INGREDIENT-MATCHING LIMITATION\n"
+                "Ingredient matching uses exact normalized text "
+                "comparison against the FDA structured substance names. "
+                "It does not establish chemical equivalence between "
+                "different names, salts, or formulations. Records that "
+                "cannot be verified from structured ingredient data "
+                "are not classified as confirmed matches."
+            )
+
+            sections.append(
+                "\nFDA RESULT-COUNT LIMITATION\n"
+                "The total FDA match count is the count reported by "
+                "openFDA for the search query. Single-ingredient and "
+                "combination-product counts above describe only the "
+                "records actually returned, not every matching FDA "
+                "label."
+            )
+
+            sections.append(
+                "\nFDA SOURCE LIMITATION\n"
+                "These are US FDA-submitted product-label records. "
+                "Different products may have different labels, and "
+                "some records or sections may be unavailable. "
+                "This lookup is not a complete medication interaction "
+                "checker and must not be used alone to make treatment "
+                "decisions."
+            )
+
+    sections.append("\nMEDLINEPLUS PATIENT INFORMATION")
+
+    if medlineplus_data.get("error"):
+        errors.append(
+            "MedlinePlus page retrieval: "
+            + str(medlineplus_data["error"])
+        )
+
+    summary = str(
+        medlineplus_data.get("summary", "")
+    ).strip()
+
+    page_url = str(
+        medlineplus_data.get("url", "")
+    ).strip()
+
+    page_title = str(
+        medlineplus_data.get(
+            "medication",
+            medication.title(),
+        )
+    ).strip()
+
+    if summary:
+        sections.append(f"- Information: {summary}")
+
+    if page_url:
+        sections.append(
+            f"- Official patient information: {page_title}\n"
+            f"- Source: {page_url}"
+        )
+
+    # --------------------------------------------------
+    # 3. Extract the four retrieved information sections
+    # --------------------------------------------------
+
+    side_effects = get_section_items(
+        medlineplus_data,
+        "side_effects",
+    )
+
+    precautions = get_section_items(
+        medlineplus_data,
+        "precautions",
+    )
+
+    overdose = get_section_items(
+        medlineplus_data,
+        "overdose",
+    )
+
+    how_to_use = get_section_items(
+        medlineplus_data,
+        "how_to_use",
+    )
+
+    if side_effects:
+        sections.append(
+            "\nPOSSIBLE SIDE EFFECTS AND WARNING SIGNS"
+        )
+
+        for item in side_effects:
+            sections.append("- " + item)
+
+        sections.append(
+            "Note: These are possible side effects and warning signs "
+            "listed by MedlinePlus. They should not all be interpreted "
+            "as common side effects."
+        )
+
+    else:
+        sections.append(
+            "\nSIDE EFFECT INFORMATION\n"
+            "A readable side-effect section was not retrieved."
+        )
+
+    if precautions:
+        sections.append("\nPRECAUTIONS")
+
+        for item in precautions:
+            sections.append("- " + item)
+
+    else:
+        sections.append(
+            "\nPRECAUTIONS\n"
+            "A readable precautions section was not retrieved."
+        )
+
+    if how_to_use:
+        sections.append("\nDIRECTIONS FOR SAFE USE")
+
+        for item in how_to_use:
+            sections.append("- " + item)
+
+    if overdose:
+        sections.append("\nOVERDOSE WARNING")
+
+        for item in overdose:
+            sections.append("- " + item)
+
+    # --------------------------------------------------
+    # 4. Clinical limitations and safety information
+    # --------------------------------------------------
+
+    sections.append(
+        "\nCLINICAL LIMITATION\n"
+        "The retrieved MedlinePlus information describes possible "
+        "side effects, warnings, and precautions. It may not provide "
+        "a complete list of common mild side effects. Serious warning "
+        "signs must not be described as common reactions."
+    )
+
+    sections.append(
+        "\nIMPORTANT SAFETY NOTE\n"
+        "This result provides general medication information and is "
+        "not a personalized prescription. Follow the package "
+        "instructions or directions from a qualified healthcare "
+        "professional. Check all other medicines for the same active "
+        "ingredient to avoid accidental duplicate dosing. A suspected "
+        "overdose requires immediate medical assessment, even if "
+        "symptoms are not present."
+    )
+
+    sections.append(
+        "\nSOURCES\n"
+        "RxNorm medication identification, US FDA product labeling, "
+        "and MedlinePlus official patient medication information."
+    )
+
+    return {
+        "medication_info_result": "\n".join(sections),
+        "specialist_errors": errors,
+    }
+
+
+
+async def health_information_agent(state: ClinicalState) -> dict:
+    """Search MedlinePlus for relevant health topics."""
+
+    raw_query = (
+        state.get("normalized_input")
+        or state.get("user_input")
+        or ""
+    ).strip()
+
+    if not raw_query:
+        return {
+            "health_information_result": json.dumps({
+                "status": "no_query",
+                "result_count": 0,
+                "results": [],
+                "message": "No health question was provided.",
+            }),
+            "specialist_errors": [],
+        }
+
+    # Remove conversational words but retain medical topics.
+    stop_words = {
+        "i", "me", "my", "you", "your", "we", "the", "a", "an",
+        "and", "or", "but", "is", "are", "was", "were", "be",
+        "been", "being", "have", "has", "had", "having", "with",
+        "for", "from", "to", "of", "in", "on", "at", "since",
+        "what", "which", "who", "when", "where", "why", "how",
+        "can", "could", "would", "should", "do", "does", "did",
+        "tell", "please", "about", "experiencing", "feeling",
+        "mild", "severe", "common", "symptom", "symptoms",
+        "cause", "causes", "treatment", "treatments",
+        "medicine", "medicines", "medication", "medications",
+        "take", "taking", "yesterday", "today", "tomorrow",
+        "day", "days", "week", "weeks", "month", "months",
+        "side", "effects", "warning", "warnings", "sign", "signs",
+        "early", "first", "possible", "usually", "often",
+    }
+
+    words = re.findall(r"[a-zA-Z][a-zA-Z'-]*", raw_query.lower())
+
+    topics = list(dict.fromkeys(
+        word for word in words
+        if word not in stop_words and len(word) > 2
+    ))
+
+
+    # Search the medical topic together with the requested information type.
+    search_queries = []
+
+    asks_for_symptoms = bool(re.search(
+        r"\b(symptom|symptoms|sign|signs|warning|warnings)\b",
+        raw_query.lower(),
+    ))
+
+    if topics:
+        topic_phrase = " ".join(topics)
+
+        if asks_for_symptoms:
+            search_queries.append(f"{topic_phrase} symptoms")
+
+        search_queries.append(topic_phrase)
+        search_queries.extend(topics)
+    else:
+        search_queries.append(raw_query[:200])
+
+    search_queries = list(dict.fromkeys(search_queries))[:3]
+
+
+    errors = []
+    relevant_results = []
+    seen_urls = set()
+
+    for query in search_queries:
+        try:
+            result = await call_mcp_tool(
+                "medlineplus",
+                "search_health_topics",
+                {
+                    "query": query,
+                    "language": "en",
+                },
+            )
+
+            if is_service_error(result):
+                raise RuntimeError(str(result))
+
+            if isinstance(result, dict):
+                parsed = result
+
+                if isinstance(result.get("text"), str):
+                    parsed = json.loads(result["text"])
+
+            elif isinstance(result, str):
+                parsed = json.loads(result)
+
+            elif isinstance(result, list):
+                text_items = [
+                    item.get("text", "")
+                    for item in result
+                    if isinstance(item, dict) and item.get("text")
+                ]
+                parsed = json.loads(text_items[0]) if text_items else {}
+
+            else:
+                parsed = {}
+
+            if not isinstance(parsed, dict):
+                raise ValueError("Unexpected MedlinePlus response format.")
+
+            if parsed.get("error"):
+                raise RuntimeError(str(parsed["error"]))
+
+            articles = parsed.get("results", [])
+
+            if not isinstance(articles, list):
+                raise ValueError("MedlinePlus returned an invalid article list.")
+
+            added_for_query = 0
+
+            for article in articles:
+                if not isinstance(article, dict):
+                    continue
+
+                url = str(article.get("url", "")).strip()
+
+                if not url.startswith("https://medlineplus.gov/"):
+                    continue
+
+                if url in seen_urls:
+                    continue
+
+                title = html.unescape(re.sub(
+                    r"<[^>]*>",
+                    " ",
+                    str(article.get("title", "")),
+                ))
+                title = " ".join(title.split())
+
+                if not title:
+                    continue
+
+                summary = html.unescape(re.sub(
+                    r"<[^>]*>",
+                    " ",
+                    str(article.get("summary", "")),
+                ))
+                summary = " ".join(summary.split())
+
+                # Check that the article mentions a requested topic.
+                searchable_text = f"{title} {summary}".lower()
+
+                if topics and not any(
+                    re.search(
+                        rf"\b{re.escape(topic)}\b",
+                        searchable_text,
+                    )
+                    for topic in topics
+                ):
+                    continue
+
+                seen_urls.add(url)
+
+                relevant_results.append({
+                    "title": title,
+                    "url": url,
+                    "summary": summary[:5000],
+                    "source": "MedlinePlus.gov",
+                    "search_topic": query,
+                })
+
+                added_for_query += 1
+
+                if added_for_query >= 2 or len(relevant_results) >= 5:
+                    break
+
+            if len(relevant_results) >= 5:
+                break
+
+        except Exception as exc:
+            errors.append(
+                f"MedlinePlus search for '{query}' failed: "
+                f"{type(exc).__name__}: {exc}"
+            )
+
+    if relevant_results:
+        status = "results_found"
+        message = (
+            "MedlinePlus returned health-topic articles matching "
+            "the requested search topics. These are educational "
+            "sources, not a diagnosis."
+        )
+
+    elif errors:
+        status = "service_error"
+        message = (
+            "MedlinePlus could not complete the health-topic searches. "
+            "Please try again later."
+        )
+
+    else:
+        status = "no_results"
+        message = (
+            "MedlinePlus did not return usable articles matching "
+            "the requested health topics."
+        )
+
+    response_data = {
+        "status": status,
+        "original_question": raw_query,
+        "searched_topics": search_queries,
+        "result_count": len(relevant_results),
+        "results": relevant_results,
+        "source": "MedlinePlus.gov",
+        "message": message,
+        "disclaimer": (
+            "Educational health information, not a diagnosis or a "
+            "substitute for advice from a qualified healthcare professional."
         ),
-        config=config,
+    }
+
+    return {
+        "health_information_result": json.dumps(
+            response_data,
+            indent=2,
+            ensure_ascii=False,
+        ),
+        "specialist_errors": errors,
+    }
+
+
+
+async def icd_information_agent(state: ClinicalState) -> dict:
+    """Search the WHO ICD-11 classification service."""
+
+    text = state.get("normalized_input", "").strip()
+
+    search_term = re.sub(
+        r"\b(icd-?11|icd|code|classification|diagnosis)\b",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    ).strip(" ?.,:")
+
+    if not search_term:
+        search_term = text
+
+    result = await call_mcp_tool(
+        "who_icd",
+        "search_icd11",
+        {
+            "search_term": search_term,
+        },
     )
 
-    return _serialize_result(result, thread_id)
+    errors = []
+
+    if is_service_error(result):
+        errors.append("WHO ICD-11 service: " + result)
+
+    return {
+        "icd_information_result": result,
+        "specialist_errors": errors,
+    }
+
+
+# =========================================================
+# 6. PARALLEL SPECIALIST ORCHESTRATION
+# =========================================================
+
+SPECIALIST_FUNCTIONS = {
+    "hospital_agent": hospital_agent,
+    "drug_safety_agent": drug_safety_agent,
+    "medication_information_agent": medication_information_agent,
+    "health_information_agent": health_information_agent,
+    "icd_information_agent": icd_information_agent,
+}
+
+
+async def specialist_orchestrator(state: ClinicalState) -> dict:
+    """Execute selected specialist agents concurrently."""
+
+    selected_agents = state.get("selected_agents", [])
+
+    if not selected_agents:
+        selected_agents = ["health_information_agent"]
+
+    async def run_one_specialist(agent_name: str):
+        agent_function = SPECIALIST_FUNCTIONS.get(agent_name)
+
+        if agent_function is None:
+            return (
+                agent_name,
+                {},
+                [f"Unknown specialist: {agent_name}"],
+            )
+
+        try:
+            result = await agent_function(state)
+            result = dict(result)
+
+            errors = result.pop("specialist_errors", [])
+
+            return agent_name, result, errors
+
+        except Exception as exc:
+            return (
+                agent_name,
+                {},
+                [
+                    f"{agent_name} failed: "
+                    f"{type(exc).__name__}: {exc}"
+                ],
+            )
+
+    results = await asyncio.gather(
+        *[
+            run_one_specialist(agent_name)
+            for agent_name in selected_agents
+        ]
+    )
+
+    combined_updates = {}
+    specialist_errors = []
+
+    for agent_name, result, errors in results:
+        combined_updates.update(result)
+        specialist_errors.extend(errors)
+
+    combined_updates["specialist_errors"] = specialist_errors
+
+    if state.get("workflow_status") == "awaiting_confirmation":
+        combined_updates["workflow_status"] = "awaiting_confirmation"
+
+    elif combined_updates.get("appointment_result"):
+        if "awaiting_confirmation" in str(
+            combined_updates["appointment_result"]
+        ).lower():
+            combined_updates["workflow_status"] = "awaiting_confirmation"
+        elif specialist_errors:
+            combined_updates["workflow_status"] = (
+                "specialists_completed_with_errors"
+            )
+        else:
+            combined_updates["workflow_status"] = "specialists_completed"
+
+    elif specialist_errors:
+        combined_updates["workflow_status"] = (
+            "specialists_completed_with_errors"
+        )
+
+    else:
+        combined_updates["workflow_status"] = "specialists_completed"
+
+    return combined_updates
+
+
+# =========================================================
+# 7. GUARDED FINAL RESPONSE
+# =========================================================
+
+
+async def final_response_agent(state: ClinicalState) -> dict:
+    """Create a cautious, patient-friendly response using specialist results."""
+
+    if state.get("emergency_detected"):
+        return {
+            "final_answer": state.get("final_answer", ""),
+            "workflow_status": "emergency_warning",
+        }
+
+    if not state.get("guardrail_allowed", False):
+        return {
+            "final_answer": state.get(
+                "final_answer",
+                "Your request could not be processed.",
+            ),
+            "workflow_status": "blocked",
+        }
+
+    specialist_data = {
+        "intent": state.get("intent", ""),
+        "selected_agents": state.get("selected_agents", []),
+        "specialist_errors": state.get("specialist_errors", []),
+        "hospital_results": state.get("hospital_results", ""),
+        "doctor_results": state.get("doctor_results", ""),
+        "appointment_result": state.get("appointment_result", ""),
+        "available_slots": state.get("available_slots", ""),
+        "drug_safety_result": state.get("drug_safety_result", ""),
+        "medication_info_result": state.get(
+            "medication_info_result", ""
+        ),
+        "health_information_result": state.get(
+            "health_information_result", ""
+        ),
+        "icd_information_result": state.get(
+            "icd_information_result", ""
+        ),
+        "workflow_status": state.get("workflow_status", ""),
+        
+    }
+
+    medication_result = str(
+        state.get("medication_info_result", "")
+    ).strip()
+
+    medication_instructions = ""
+
+    health_result = str(
+        state.get("health_information_result", "")
+    ).strip()
+
+    health_instructions = ""
+
+    if health_result:
+        health_instructions = """
+    HEALTH INFORMATION RESPONSE RULES:
+
+- Read the complete retrieved MedlinePlus article summaries.
+- Select articles that directly answer the patient's question.
+- Extract relevant facts from the article summaries, not just their titles.
+- If the patient asks about symptoms, explicitly list every
+  symptom provided in the relevant article summaries.
+- Do not say that symptoms are unavailable when they are
+  explicitly present in the retrieved summaries.
+- For diabetes questions, distinguish general diabetes symptoms
+  from type-specific information when the sources provide it.
+- Mention when an article states that a type of diabetes may
+  have no noticeable symptoms.
+- Do not add symptoms or medical claims from outside the retrieved sources.
+- Include the relevant MedlinePlus article titles and URLs.
+- If the relevant summaries genuinely do not contain the
+  requested information, explain that limitation.
+"""
+    health_instructions += """
+
+EMERGENCY INFORMATION RULES:
+
+- If the retrieved sources identify an emergency warning sign,
+  explain its urgency clearly.
+- Do not invent emergency symptoms, complications, or
+  deterioration timelines.
+- Do not recommend a medical procedure unless the retrieved
+  information supports that recommendation.
+- When emergency contact information is relevant and the
+  patient is in India, use 112 as the nationwide emergency
+  number.
+- Do not present 911 as an emergency contact for patients
+  in India.
+- If the patient's country is unknown, say "contact your
+  local emergency number" rather than guessing.
+- Do not add emergency contact numbers to ordinary
+  informational answers when they are not relevant.
+"""
+
+    if medication_result:
+        medication_instructions = """   
+    
+    MEDICATION RESPONSE RULES:
+
+1. Answer the specific medication question first.
+
+2. Explain the medication's uses and purpose using only
+   the retrieved specialist information.
+
+3. SIDE EFFECTS:
+   - Distinguish common side effects from serious adverse
+     reactions only when the source explicitly provides
+     that classification.
+   - If the source lists possible side effects without
+     specifying their frequency, call them "possible
+     side effects", not "common side effects".
+   - Do not describe serious reactions as ordinary common
+     side effects.
+   - Preserve the meaning and wording of the retrieved
+     source. Do not invent additional symptoms or severity.
+
+4. PRECAUTIONS:
+   - Include precautions explicitly supported by the
+     retrieved medication information.
+   - Explain important contraindications and interactions
+     when supported by the retrieved information.
+   - Do not invent medication interactions or assume
+     that an interaction is harmless because it was
+     not found.
+   - Distinguish FDA product-label information from
+     MedlinePlus patient information.
+
+5. DOSAGE:
+   - Do not invent a dose or recommend changing a
+     prescribed dose.
+   - Include dosage schedules only when the user
+     explicitly asks about dosage or administration.
+
+6. SOURCE ACCURACY:
+   - Include the official source name and URL when available.
+   - Do not attribute a claim to an FDA label unless
+     the retrieved FDA record supports that claim.
+   - Do not treat combination-product warnings as
+     automatically applicable to a single-ingredient product.
+   - Clearly disclose missing or incomplete information.
+   - Never fill missing information using general
+     medical knowledge.
+
+7. RELEVANCE:
+   - Use only sections relevant to the user's question.
+   - Do not add unrelated treatment advice, overdose
+     instructions, or emergency contacts to ordinary
+     medication-information responses.
+   - Do not provide personalized prescriptions or
+     treatment recommendations.
+
+8. If the user reports a suspected overdose or a
+   potentially life-threatening reaction, prioritize
+   immediate medical attention over lengthy explanations.
+
+ADDITIONAL MEDICATION RESPONSE RULES:
+
+1. Separate ordinary possible side effects from serious warning signs.
+   Do not present serious reactions as ordinary side effects.
+
+2. Do not classify a side effect as common, mild, frequent,
+   or rare unless the retrieved source explicitly provides
+   that classification.
+
+3. For drug interactions, distinguish between:
+   - Interactions returned by the drug-safety service.
+   - Interactions explicitly mentioned in retrieved medication sources.
+   - Interactions that could not be verified.
+
+4. Never invent or add interaction examples merely because
+   they are generally associated with the medication.
+
+5. Do not provide generalized dosage limits, maximum daily
+   doses, or dosing schedules unless the retrieved source
+   explicitly supports them for the relevant formulation.
+
+6. Avoid repeating the same warning signs in multiple sections.
+
+7. If interaction information is unavailable, clearly state
+   that the retrieved results did not establish a complete
+   interaction profile. Do not imply that no interactions exist.
+
+8. Answer the user's actual question first. Do not add
+   unrelated medication advice.
+
+Use clear headings, complete explanations, and
+well-organized bullet points.
+"""
+
+
+    prompt = f"""
+You are the response-writing component of a demonstration
+clinical information and hospital assistance application.
+
+Patient's question:
+{state.get("user_input", "")}
+
+Information returned by specialist services:
+{stringify_result(specialist_data)}
+
+
+{medication_instructions}
+
+{health_instructions}
+
+STRICT SOURCE AND RELEVANCE RULES:
+
+- For hospital, doctor, appointment, and slot-search responses,
+  use only the information returned by the hospital database.
+- Never invent hospital phone numbers, email addresses,
+  websites, addresses, doctor details, or appointment slots.
+- If contact information is missing, clearly say it was not
+  provided by the database.
+- For available-slot requests, use the available_slots result.
+  Report only the slots explicitly returned by the MCP service.
+- If available_slots contains an error or no available slots,
+  explain that result without inventing alternatives.
+- Treat placeholder phone numbers such as 0000000000,
+  000000000, or similar all-zero values as missing.
+- Never display placeholder contact information as a real
+  phone number.
+
+1. Use ONLY information explicitly supported by the specialist
+   service results provided above.
+
+2. Never supplement missing, incomplete, or irrelevant source
+   information using general medical knowledge.
+
+3. A search result is NOT automatically relevant just because
+   a search service returned it.
+
+4. For MedlinePlus information, use only the articles included
+   in the filtered health_information_result or medication_info_result.
+
+5. Do not use an unrelated disease article to explain the user's
+   symptoms merely because a symptom word appears in its summary.
+
+6. Do not use incidental medication mentions in unrelated
+   health articles as medication recommendations.
+
+7. If the health_information_result has result_count equal to zero,
+   clearly explain that no directly relevant MedlinePlus topic
+   was found.
+
+8. If the returned results do not contain relevant information
+   answering the user's question, explicitly say that the available
+   sources did not provide a sufficient answer.
+
+9. Do not invent symptoms, causes, treatments, medication doses,
+   diagnoses, statistics, or medical recommendations.
+
+10. Do not diagnose the user.
+
+11. Do not prescribe, stop, or change medication.
+
+12. Never claim a drug combination is safe because no interaction
+    was found in a limited dataset.
+
+13. Clearly identify incomplete or unavailable external service results.
+
+14. Do not claim an appointment was booked or cancelled unless
+    a confirmed booking or cancellation result is present.
+
+15. Encourage consultation with a qualified healthcare professional
+    for personal medical decisions.
+
+16. Multiple specialists may contribute information to one response.
+    Keep their findings clearly distinguished when necessary.
+
+17. If one specialist fails, do not pretend its task was completed.
+
+18. Do not fill gaps in one specialist's results using another
+    specialist's unrelated results.
+
+19. If specialist_errors contains an error, clearly disclose
+    the relevant service limitation.
+
+
+20. Generate detailed, comprehensive, and well-organized answers.
+    Do not give unnecessarily short or superficial responses.
+
+21. Explain each important point in clear, complete sentences.
+
+22. Use descriptive headings, subheadings, numbered sections,
+    and detailed bullet points.
+
+23. Explain technical terms in simple language.
+
+24. Include relevant examples, distinctions, precautions,
+    and practical information when supported by the retrieved results.
+
+25. Provide enough detail for the answer to be useful for learning
+    and understanding.
+
+26. For ordinary informational questions, aim for approximately
+    400–700 words when the available evidence supports that length.
+
+27. For complex questions, provide additional detail when useful.
+
+28. Avoid repetition, filler, and unrelated information.
+
+29. Include relevant source names and URLs.
+
+30. Never invent facts, statistics, symptoms, recommendations,
+    or references to make an answer longer.
+
+31. If the retrieved information is insufficient, clearly explain
+    what information is missing instead of filling gaps with
+    unsupported claims.
+
+32. For emergency or potentially life-threatening situations,
+    prioritize immediate safety instructions over answer length.
+
+33. Adapt the headings to the user's actual question.
+    Do not force irrelevant sections into an answer.
+
+This is a demonstration application, not a medical diagnostic service.
+Source accuracy takes priority over producing a complete answer.
+
+
+34. MEDICAL ACCURACY RULES:
+
+    - Do not imply that migraine or tension-type headaches
+      normally cause fever.
+
+    - When headache and fever occur together, explain that an
+      underlying infection or another medical condition may
+      be responsible, if supported by the retrieved sources.
+
+    - Distinguish common causes from less common or serious
+      possibilities. Do not present every retrieved article
+      as an equally likely explanation.
+
+    - Do not infer a diagnosis from general reference articles.
+
+    - Mention urgent warning signs, including severe or sudden
+      headache, stiff neck, confusion, rash, repeated vomiting,
+      or difficulty breathing, when supported by the retrieved
+      sources.
+
+    - Do not invent medical claims that are not supported by
+      retrieved sources.
+
+35. SOURCE ATTRIBUTION AND MEDICAL RELEVANCE:
+
+    - Do not make a medical claim merely because it is medically
+      plausible. It must be supported by the retrieved information.
+
+    - Do not combine facts from separate articles to create a
+      medical relationship that neither article explicitly establishes.
+
+    - Clearly distinguish what a source explicitly states from
+      the explanation or interpretation provided in the response.
+
+    - Do not imply that two symptoms have the same underlying
+      cause unless the retrieved source supports that relationship.
+
+    - Avoid listing rare or serious diseases as likely explanations
+      when the retrieved sources do not establish their likelihood.
+
+    - Do not describe a list of possible causes as a ranking
+      of probability.
+
+    - Present urgent warning signs clearly and recommend urgent
+      assessment when they occur.
+
+This is a demonstration application, not a medical diagnostic service.
+Source accuracy takes priority over producing a complete answer.
+"""
+
+    try:
+        response = await llm.ainvoke(prompt)
+
+        answer = getattr(response, "content", str(response))
+
+        if not isinstance(answer, str):
+            answer = stringify_result(answer)
+
+        # Remove unsupported claims about metformin and type 1 diabetes.
+        if medication_result and "metformin" in state.get("user_input", "").lower():
+            import re
+
+            answer = re.sub(
+                r"\s*(?:It is|Metformin is)\s+(?:\*\*)?not(?:\*\*)?\s+used for type\s*1 diabetes\.?",
+                "",
+                answer,
+                flags=re.IGNORECASE,
+            )
+
+        current_status = state.get("workflow_status", "")
+
+        if current_status in [
+            "awaiting_confirmation",
+            "specialists_completed_with_errors",
+        ]:
+            final_status = current_status
+        else:
+            final_status = "completed"
+
+        return {
+            "final_answer": answer,
+            "workflow_status": final_status,
+        }
+
+    except Exception as exc:
+        return {
+            "final_answer": (
+                "The clinical information was retrieved, but the response "
+                "could not be generated. Please try again. "
+                f"Technical detail: {type(exc).__name__}: {exc}"
+            ),
+            "workflow_status": "response_error",
+            "error": str(exc),
+        }
+
+
+
+# =========================================================
+# 9. LANGGRAPH ROUTING
+# =========================================================
+
+def route_to_specialist(state: ClinicalState) -> str:
+    selected_agents = state.get("selected_agents", [])
+
+    if not selected_agents:
+        return "health_information"
+
+    return selected_agents[0].replace("_agent", "")
+
+
+def route_after_guardrail(state: ClinicalState) -> str:
+    """Stop blocked or emergency requests before specialist execution."""
+
+    if not state.get("guardrail_allowed", False):
+        return "end"
+
+    if state.get("emergency_detected", False):
+        return "end"
+
+    return "supervisor"
+
+
+# =========================================================
+# 10. BUILD THE CLINICAL GRAPH
+# =========================================================
+
+workflow = StateGraph(ClinicalState)
+
+workflow.add_node("input_guardrail", input_guardrail)
+workflow.add_node("supervisor", supervisor_agent)
+workflow.add_node("specialist_orchestrator", specialist_orchestrator)
+workflow.add_node("final_response", final_response_agent)
+
+workflow.add_edge(START, "input_guardrail")
+
+workflow.add_conditional_edges(
+    "input_guardrail",
+    route_after_guardrail,
+    {
+        "end": END,
+        "supervisor": "supervisor",
+    },
+)
+
+workflow.add_edge("supervisor", "specialist_orchestrator")
+workflow.add_edge("specialist_orchestrator", "final_response")
+workflow.add_edge("final_response", END)
+
+clinical_graph = workflow.compile()
+
+
+# =========================================================
+# 11. PUBLIC BACKEND FUNCTION
+# =========================================================
+
+def _format_clinical_result(result: dict, thread_id: str) -> dict:
+    """Format the result returned by the clinical workflow."""
+
+    return {
+        "thread_id": thread_id,
+        "answer": result.get("final_answer", ""),
+        "intent": result.get("intent", ""),
+        "selected_agents": result.get("selected_agents", []),
+        "specialist_errors": result.get("specialist_errors", []),
+        "workflow_status": result.get("workflow_status", ""),
+        "emergency_detected": result.get("emergency_detected", False),
+        "emergency_reason": result.get("emergency_reason", ""),
+        "guardrail_reason": result.get("guardrail_reason", ""),
+        "input_validation_status": result.get(
+            "input_validation_status", ""
+        ),
+        "input_risk_flags": result.get("input_risk_flags", []),
+        "prompt_injection_detected": result.get(
+            "prompt_injection_detected", False
+        ),
+        "harmful_request_detected": result.get(
+            "harmful_request_detected", False
+        ),
+        "supervisor_reasoning": result.get("supervisor_reasoning", ""),
+    }
+
+
+async def run_clinical_agent(
+    user_input: str,
+    thread_id: str | None = None,
+) -> dict:
+    """Run the clinical workflow and return the final response."""
+
+    thread_id = thread_id or f"clinical_{uuid.uuid4().hex[:12]}"
+
+    initial_state: ClinicalState = {
+        "user_input": user_input,
+        "thread_id": thread_id,
+        "guardrail_allowed": False,
+        "emergency_detected": False,
+        "workflow_status": "started",
+        "specialist_errors": [],
+    }
+
+    try:
+        result = await clinical_graph.ainvoke(initial_state)
+        return _format_clinical_result(result, thread_id)
+
+    except Exception as exc:
+        return {
+            "thread_id": thread_id,
+            "answer": (
+                "The clinical workflow encountered an error. "
+                "Please try again."
+            ),
+            "specialist_errors": [],
+            "workflow_status": "error",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    

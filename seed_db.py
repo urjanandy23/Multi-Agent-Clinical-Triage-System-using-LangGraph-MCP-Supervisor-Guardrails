@@ -48,6 +48,10 @@ DRUG_INTERACTIONS_FILE = BASE_DIR / "data" / "drug_interactions.json"
 # ---------------------------------------------------------
 
 HOSPITAL_NAME = "City Care Hospital"
+HOSPITAL_ADDRESS = "Main Road"
+HOSPITAL_CITY = "Bhopal"
+HOSPITAL_STATE = "Madhya Pradesh"
+HOSPITAL_PHONE = "0000000000"
 
 DEPARTMENTS = [
     "Cardiology",
@@ -109,10 +113,10 @@ def validate_drug_interactions():
             "The JSON file must contain an 'interactions' list."
         )
 
-    if len(interactions) != 6:
-        raise ValueError(
-            f"Expected 6 demonstration interactions, found {len(interactions)}."
-        )
+    if not interactions:
+     raise ValueError(
+        "The drug interaction dataset must contain at least one interaction."
+    )
 
     required_fields = {
         "drug_a",
@@ -148,20 +152,24 @@ def validate_drug_interactions():
 def get_or_create_hospital(cursor):
     cursor.execute(
         """
-        INSERT INTO hospitals (name)
-        VALUES (%s)
-        ON CONFLICT (name) DO NOTHING
+        INSERT INTO hospitals (
+            name, address, city, state, phone
+        )
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (name) DO UPDATE SET
+            address = EXCLUDED.address,
+            city = EXCLUDED.city,
+            state = EXCLUDED.state,
+            phone = EXCLUDED.phone
+        RETURNING id
         """,
-        (HOSPITAL_NAME,),
-    )
-
-    cursor.execute(
-        """
-        SELECT id
-        FROM hospitals
-        WHERE name = %s
-        """,
-        (HOSPITAL_NAME,),
+        (
+            HOSPITAL_NAME,
+            HOSPITAL_ADDRESS,
+            HOSPITAL_CITY,
+            HOSPITAL_STATE,
+            HOSPITAL_PHONE,
+        ),
     )
 
     row = cursor.fetchone()

@@ -1,9 +1,10 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TripMate AI</title>
+  <title>Clinical Triage Agent</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -16,23 +17,27 @@
   <main class="app-container">
     <section class="hero-section">
       <div class="badge">
-        ✈️ TripMate AI — LangGraph, MCP, Supervisor, Guardrails & HITL
+        Clinical Triage Agent — LangGraph, MCP, Supervisor & Guardrails
       </div>
-      <h1>Plan Your Perfect Trip with AI</h1>
+
+      <h1>Clinical Triage and Health Information Assistant</h1>
+
       <p>
-        Search flights, discover hotels, check weather, assess your budget,
-        and review the AI-generated draft before the final itinerary is created.
+        Describe your symptoms or ask a health-related question.
+        The AI system routes your request to relevant clinical specialist
+        agents and provides supporting health information.
       </p>
     </section>
 
     <section class="planner-card">
       <div class="card-header">
         <div>
-          <h2>Where do you want to go?</h2>
+          <h2>What would you like help with?</h2>
           <p>
-            Example: Plan a complete 7 days Japan trip from Bangladesh under 2 lakhs.
+            Describe your symptoms, medication question, or healthcare needs.
           </p>
         </div>
+
         <div class="status-pill">
           <span class="status-dot"></span>
           Online
@@ -42,26 +47,30 @@
       <div class="input-area">
         <textarea
           id="userInput"
-          placeholder="Plan a complete 7 days Japan trip including flights, hotels and sightseeing under 2 lakhs..."
+          placeholder="Example: I have had a headache and mild fever since yesterday. What should I consider?"
         ></textarea>
+
         <button id="sendBtn" onclick="sendMessage()">
-          <span id="btnText">Generate Draft</span>
+          <span id="btnText">Analyze Request</span>
           <span id="btnLoader" class="loader hidden"></span>
         </button>
       </div>
 
       <div class="quick-prompts">
-        <button onclick="setPrompt('Plan a complete 7 days Japan trip from Bangladesh including flights, hotels and sightseeing under 2 lakhs.')">
-          Japan Trip
+        <button onclick="setPrompt('I have a headache and mild fever. What information should I consider?')">
+          Symptoms
         </button>
-        <button onclick="setPrompt('Plan a 5 days Dubai trip from Dhaka with flights, hotels and sightseeing.')">
-          Dubai Trip
+
+        <button onclick="setPrompt('What are the common side effects and safety precautions of paracetamol?')">
+          Drug Safety
         </button>
-        <button onclick="setPrompt('Plan a 7 days Thailand trip from Bangladesh with budget hotels and sightseeing.')">
-          Thailand Trip
+
+        <button onclick="setPrompt('Find hospitals and doctors available for general consultation.')">
+          Hospitals
         </button>
-        <button onclick="setPrompt('Give me all country flight info.')">
-          Global Flights
+
+        <button onclick="setPrompt('Explain the ICD-10 classification of type 2 diabetes.')">
+          ICD Information
         </button>
       </div>
     </section>
@@ -69,21 +78,27 @@
     <section id="workflowSection" class="workflow-section hidden">
       <div class="workflow-header">
         <div>
-          <span class="eyebrow">Supervisor Agent</span>
-          <h2>Execution Plan</h2>
+          <span class="eyebrow">Clinical Supervisor</span>
+          <h2>Agent Execution Plan</h2>
         </div>
-        <span id="guardrailBadge" class="guardrail-badge">Guardrail passed</span>
+
+        <span id="guardrailBadge" class="guardrail-badge">
+          Guardrail checked
+        </span>
       </div>
+
       <p id="supervisorReasoning" class="supervisor-reasoning"></p>
+
       <div id="agentChips" class="agent-chips"></div>
     </section>
 
     <section id="resultSection" class="result-section hidden">
       <div class="result-header">
         <div>
-          <h2 id="resultTitle">Your AI Travel Plan</h2>
+          <h2 id="resultTitle">Clinical Assessment and Information</h2>
           <p id="threadInfo">Thread ID: -</p>
         </div>
+
         <div class="result-actions">
           <button class="copy-btn" onclick="copyResult()">Copy</button>
           <button class="download-btn" onclick="downloadPDF()">Download PDF</button>
@@ -91,46 +106,28 @@
       </div>
 
       <div id="pdfContent" class="pdf-content">
-        <h1 class="pdf-title">AI Travel Plan</h1>
+        <h1 class="pdf-title">Clinical Assessment Report</h1>
         <div id="resultBox" class="result-box"></div>
       </div>
     </section>
 
-    <section id="approvalSection" class="approval-section hidden">
-      <div class="approval-icon">👤</div>
-      <div class="approval-content">
-        <span class="eyebrow">Human-in-the-Loop</span>
-        <h2>Review the draft itinerary</h2>
-        <p id="approvalRequest">
-          Approve the draft or provide feedback before the final plan is generated.
-        </p>
+    <div id="pdfContent">
+    ...
+</div>
 
-        <textarea
-          id="approvalFeedback"
-          class="feedback-input"
-          placeholder="Add revision feedback, for example: reduce the hotel cost and add one free day..."
-        ></textarea>
+</section>
 
-        <div class="approval-actions">
-          <button id="approveBtn" class="approve-btn" onclick="submitApproval(true)">
-            Approve & Generate Final
-          </button>
-          <button id="reviseBtn" class="revise-btn" onclick="submitApproval(false)">
-            Revise Using Feedback
-          </button>
-        </div>
-      </div>
-    </section>
 
     <section id="errorBox" class="error-box hidden"></section>
   </main>
 
   <footer>
-    Built with FastAPI, LangGraph, Groq, PostgreSQL, Tavily, AviationStack and MCP
+    Built with FastAPI, LangGraph, Groq, PostgreSQL and Model Context Protocol (MCP)
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-  <script src="/static/script.js"></script>
+  <script src="/static/script.js?v=2"></script>
 </body>
 </html>
+
