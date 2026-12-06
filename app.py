@@ -1,10 +1,10 @@
 import asyncio
+import logging
 import os
 import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-import traceback
 import uuid
 
 import psycopg
@@ -18,6 +18,8 @@ from pydantic import BaseModel, Field
 
 import backend
 from mcp_client import MCP_SERVERS, get_clinical_server_tools
+
+logger = logging.getLogger("clinical.api")
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -167,15 +169,19 @@ async def clinical_triage(request_data: ClinicalRequest):
             }
         )
 
-    except Exception as exc:
-        print("CLINICAL ERROR:", exc)
-        traceback.print_exc()
+    except Exception:
+        request_id = uuid.uuid4().hex[:12]
+        logger.exception("clinical request failed (request_id=%s)", request_id)
 
         return JSONResponse(
             status_code=500,
             content={
                 "success": False,
-                "error": str(exc),
+                "request_id": request_id,
+                "error": (
+                    "The clinical request could not be processed. "
+                    f"(Request ID: {request_id})"
+                ),
             },
         )
 

@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -25,6 +26,12 @@ from intent import (
 from mcp_client import get_clinical_tool, llm
 
 logger = logging.getLogger("clinical.backend")
+
+# Request id of the request being processed, for log lines written deep
+# inside tools and specialists (asyncio tasks inherit it).
+_request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "request_id", default="-"
+)
 
 
 # =========================================================
@@ -332,16 +339,14 @@ def stringify_result(result: Any) -> str:
         return str(result)
 
 
+def service_error(service: str, kind: str) -> str:
+    """Structured tool-call failure. Never carries exception text."""
+
+    return json.dumps({"error": True, "service": service, "kind": kind})
+
+
 def is_service_error(result: str) -> bool:
-    """Detect both tool-call failures and errors returned by an API."""
-
-    lowered = result.lower()
-
-    if (
-        "service could not complete the request" in lowered
-        or "technical detail:" in lowered
-    ):
-        return True
+    """True for a structured call_mcp_tool failure or an API error object."""
 
     try:
         parsed = json.loads(result)
@@ -368,10 +373,17 @@ async def call_mcp_tool(
         return stringify_result(result)
 
     except Exception as exc:
-        return (
-            f"The {tool_name} service could not complete the request. "
-            f"Technical detail: {type(exc).__name__}: {exc}"
+        # Details stay in the server log; callers get a structured error.
+        logger.exception(
+            "MCP tool %s.%s failed (request_id=%s)",
+            server_name, tool_name, _request_id_var.get(),
         )
+        kind = (
+            "timeout"
+            if isinstance(exc, (TimeoutError, asyncio.TimeoutError))
+            else "unavailable"
+        )
+        return service_error(server_name, kind)
 
 
 def extract_city(text: str) -> str:
@@ -1157,7 +1169,7 @@ async def prepare_cancellation(state: ClinicalState, text: str) -> dict:
     )
     record = parse_tool_json(result)
 
-    if not isinstance(record, dict):
+    if not isinstance(record, dict) or record.get("error") is True:
         return awaiting_details_result(
             "The appointment could not be looked up right now, so nothing "
             "was cancelled. Please try again later.",
@@ -1551,9 +1563,11 @@ async def medication_information_agent(
         else:
             rxnorm_data = parse_tool_result(rxnorm_result)
 
-    except Exception as exc:
+    except Exception:
+        logger.exception("RxNorm lookup failed (request_id=%s)",
+                         _request_id_var.get())
         rxnorm_data = {}
-        errors.append(f"RxNorm service error: {exc}")
+        errors.append("RxNorm service error")
 
     
     ingredients = rxnorm_data.get("ingredients", [])
@@ -1660,10 +1674,10 @@ async def medication_information_agent(
                     medlineplus_result
                 )
 
-        except Exception as exc:
-            errors.append(
-                f"MedlinePlus retrieval error: {exc}"
-            )
+        except Exception:
+            logger.exception("MedlinePlus retrieval failed (request_id=%s)",
+                             _request_id_var.get())
+            errors.append("MedlinePlus retrieval error")
 
     else:
         errors.append(
@@ -1693,8 +1707,10 @@ async def medication_information_agent(
         else:
             fda_data = parse_tool_result(fda_result)
 
-    except Exception as exc:
-        errors.append(f"openFDA retrieval error: {exc}")
+    except Exception:
+        logger.exception("openFDA retrieval failed (request_id=%s)",
+                         _request_id_var.get())
+        errors.append("openFDA retrieval error")
 
     sections.append("\nUS FDA PRODUCT-LABEL INFORMATION")
 
@@ -2237,11 +2253,10 @@ async def health_information_agent(state: ClinicalState) -> dict:
             if len(relevant_results) >= 5:
                 break
 
-        except Exception as exc:
-            errors.append(
-                f"MedlinePlus search for '{query}' failed: "
-                f"{type(exc).__name__}: {exc}"
-            )
+        except Exception:
+            logger.exception("MedlinePlus search failed (request_id=%s)",
+                             _request_id_var.get())
+            errors.append(f"MedlinePlus search for '{query}' failed")
 
     if relevant_results:
         status = "results_found"
@@ -2363,15 +2378,11 @@ async def specialist_orchestrator(state: ClinicalState) -> dict:
 
             return agent_name, result, errors
 
-        except Exception as exc:
-            return (
-                agent_name,
-                {},
-                [
-                    f"{agent_name} failed: "
-                    f"{type(exc).__name__}: {exc}"
-                ],
-            )
+        except Exception:
+            # Isolated per specialist; details only in the server log.
+            logger.exception("%s failed (request_id=%s)",
+                             agent_name, _request_id_var.get())
+            return agent_name, {}, [f"{agent_name} failed"]
 
     results = await asyncio.gather(
         *[
@@ -3365,6 +3376,7 @@ async def run_clinical_agent(
 
     thread_id = thread_id or uuid.uuid4().hex
     request_id = uuid.uuid4().hex[:12]
+    _request_id_var.set(request_id)
     graph = get_clinical_graph()
     config = {"configurable": {"thread_id": thread_id}}
 
@@ -3392,15 +3404,19 @@ async def run_clinical_agent(
                 graph, config, user_input, thread_id, request_id
             )
 
-        except Exception as exc:
+        except Exception:
+            logger.exception(
+                "clinical workflow failed (request_id=%s)", request_id
+            )
+            message = (
+                "The clinical workflow encountered an error. "
+                f"Please try again. (Request ID: {request_id})"
+            )
             return {
                 "thread_id": thread_id,
                 "request_id": request_id,
-                "answer": (
-                    "The clinical workflow encountered an error. "
-                    "Please try again."
-                ),
+                "answer": message,
                 "specialist_errors": [],
                 "workflow_status": "error",
-                "error": f"{type(exc).__name__}: {exc}",
+                "error": message,
             }
