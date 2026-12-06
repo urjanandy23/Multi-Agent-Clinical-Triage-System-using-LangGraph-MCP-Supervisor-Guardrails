@@ -620,3 +620,39 @@ footer {
     grid-template-columns: 1fr;
   }
 }
+
+/* Triage urgency (P2-2): colour plus a text label, never colour alone. */
+.triage-panel {
+  margin-bottom: 18px;
+}
+
+.triage-badge {
+  display: inline-block;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  font-weight: 800;
+}
+
+/* Shown inside the light result box: dark text on light fills. */
+.triage-badge.level-emergency { color: #7f1d1d; background: #fee2e2; }
+.triage-badge.level-urgent { color: #7c2d12; background: #ffedd5; }
+.triage-badge.level-routine { color: #1e3a8a; background: #dbeafe; }
+.triage-badge.level-self_care { color: #14532d; background: #dcfce7; }
+.triage-badge.level-not_applicable { color: #334155; background: #e2e8f0; }
+
+.triage-action {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-left: 4px solid #dc2626;
+  background: #fee2e2;
+  color: #7f1d1d;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.triage-details {
+  margin: 10px 0 0;
+  color: #334155;
+  line-height: 1.6;
+}

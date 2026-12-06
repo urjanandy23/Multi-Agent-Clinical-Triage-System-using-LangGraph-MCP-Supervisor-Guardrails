@@ -463,25 +463,46 @@ flowchart TD
 
 ## 8. Main LangGraph Workflow
 
-The following simplified diagram provides an overview of the main LangGraph execution path.
+The diagram below is generated from the compiled graph with `build_graph().get_graph().draw_mermaid()`. Dotted arrows are conditional edges.
 
 ```mermaid
-flowchart LR
-    A["START"] --> B["Input Guardrail"]
-    B --> C["Supervisor"]
-    C --> D["Specialist Agent"]
-    D --> E["Final Response"]
-    E --> F["END"]
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	input_guardrail(input_guardrail)
+	triage_classifier(triage_classifier)
+	supervisor(supervisor)
+	specialist_orchestrator(specialist_orchestrator)
+	final_response(final_response)
+	appointment_action(appointment_action)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> input_guardrail;
+	final_response -. &nbsp;end&nbsp; .-> __end__;
+	final_response -.-> appointment_action;
+	input_guardrail -. &nbsp;end&nbsp; .-> __end__;
+	input_guardrail -. &nbsp;triage&nbsp; .-> triage_classifier;
+	specialist_orchestrator --> final_response;
+	supervisor --> specialist_orchestrator;
+	triage_classifier -. &nbsp;end&nbsp; .-> __end__;
+	triage_classifier -.-> supervisor;
+	appointment_action --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
 ```
 
-The main workflow consists of:
+The nodes:
 
-- **Input Guardrail:** Validates user input and handles configured safety conditions.
-- **Supervisor:** Identifies the user's intent and determines the appropriate specialist.
-- **Specialist Agent:** Processes the request using the relevant MCP tools.
-- **Final Response:** Combines the results and prepares the response for the user.
-
-The simplified diagram represents the main execution path. The actual implementation also includes conditional routing and request-specific tool execution.
+- **input_guardrail:** validates and normalizes the input and runs the emergency, prompt-injection and harmful-request checks. Blocked requests end here.
+- **triage_classifier:** emergency keyword rules run on every message. Emergencies end here with the emergency answer, and no LLM is called. Clear hospital, appointment, drug, ICD and general-information requests get `not_applicable` without an LLM call. Everything else is classified by the LLM. Rules set a floor that the LLM can raise but never lower. If the LLM fails, the rule result is used with `confidence: low`.
+- **supervisor:** an LLM router picks the specialists. Unknown names are dropped, and on failure or empty output it falls back to `keyword_fallback_router`. Booking and cancellation requests always reach `hospital_agent`.
+- **specialist_orchestrator:** runs the selected specialists concurrently with per-specialist error isolation.
+- **final_response:** writes the answer. Confirmation prompts and booking details are returned verbatim. If the LLM is unavailable, a degraded answer shows the truncated raw sources.
+- **appointment_action:** pauses with `interrupt()` for an explicit confirmation, then books or cancels the staged action.
 
 ---
 

@@ -1,10 +1,15 @@
 
 import json
+import logging
 import os
 
 import requests
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
+
+from safe_logging import configure_logging, request_failure
+
+logger = logging.getLogger("openfda_mcp")
 
 
 load_dotenv()
@@ -73,8 +78,9 @@ def search_fda_drug_labels(drug_name: str, limit: int = 5):
         })
 
     except requests.RequestException as exc:
+        # Never echo exc: its message holds the URL, including api_key.
         return to_json({
-            "error": f"openFDA request failed: {exc}"
+            "error": request_failure("openFDA", exc, logger)
         })
 
     except ValueError:
@@ -128,4 +134,5 @@ def search_fda_drug_labels(drug_name: str, limit: int = 5):
 
 
 if __name__ == "__main__":
+    configure_logging()
     mcp.run(transport="stdio")

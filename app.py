@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 import backend
 from mcp_client import MCP_SERVERS, get_clinical_server_tools
+from safe_logging import configure_logging
 
 logger = logging.getLogger("clinical.api")
 
@@ -51,6 +52,7 @@ def resolve_checkpointer_mode() -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging()
     mode = resolve_checkpointer_mode()
     pool = None
 

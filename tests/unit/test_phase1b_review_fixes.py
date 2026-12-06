@@ -537,7 +537,7 @@ async def test_p1b_10_llm_failure_hides_provider_error(fake_mcp, fake_llm,
 
     monkeypatch.setattr(fake_llm, "ainvoke", failing)
 
-    with caplog.at_level(logging.ERROR):
+    with caplog.at_level(logging.WARNING):
         result = await ask("What are the symptoms of diabetes?",
                            "thread_p1b10_llm")
 

@@ -5,7 +5,6 @@ from backend import (
     detect_emergency,
     input_guardrail,
     supervisor_agent,
-    route_to_specialist,
     clinical_graph,
 )
 
@@ -59,7 +58,7 @@ async def main():
     })
 
     assert result["intent"] == "drug_safety"
-    assert route_to_specialist(result) == "drug_safety"
+    assert result["selected_agents"] == ["drug_safety_agent"]
     print("[PASS] Drug safety supervisor routing.")
 
     # Test 7: Hospital routing
@@ -68,7 +67,7 @@ async def main():
     })
 
     assert result["intent"] == "hospital"
-    assert route_to_specialist(result) == "hospital"
+    assert result["selected_agents"] == ["hospital_agent"]
     print("[PASS] Hospital supervisor routing.")
 
     # Test 8: Medication information routing
@@ -77,7 +76,7 @@ async def main():
     })
 
     assert result["intent"] == "medication_information"
-    assert route_to_specialist(result) == "medication_information"
+    assert result["selected_agents"] == ["medication_information_agent"]
     print("[PASS] Medication information supervisor routing.")
 
     # Test 9: ICD routing
@@ -86,7 +85,7 @@ async def main():
     })
 
     assert result["intent"] == "icd_information"
-    assert route_to_specialist(result) == "icd_information"
+    assert result["selected_agents"] == ["icd_information_agent"]
     print("[PASS] ICD supervisor routing.")
 
     # Test 10: General health routing
@@ -95,7 +94,7 @@ async def main():
     })
 
     assert result["intent"] == "health_information"
-    assert route_to_specialist(result) == "health_information"
+    assert result["selected_agents"] == ["health_information_agent"]
     print("[PASS] General health supervisor routing.")
 
     print()

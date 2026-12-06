@@ -1,5 +1,6 @@
 
 import json
+import logging
 import os
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -8,6 +9,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import psycopg
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
+
+from safe_logging import configure_logging
+
+logger = logging.getLogger("hospital_db_mcp")
 
 
 # =========================================================
@@ -43,10 +48,8 @@ def to_json(data):
 def get_timezone(timezone_name):
     try:
         return ZoneInfo(timezone_name)
-    except ZoneInfoNotFoundError as exc:
-        raise ValueError(
-            f"Unknown timezone: {timezone_name}"
-        ) from exc
+    except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
+        raise ValueError("Unknown timezone.") from exc
 
 
 # =========================================================
@@ -183,9 +186,13 @@ def find_available_slots(
 
     try:
         requested_date = date.fromisoformat(appointment_date)
+    except (ValueError, TypeError):
+        return to_json({"error": "appointment_date must use YYYY-MM-DD."})
+
+    try:
         tz = get_timezone(timezone_name)
-    except (ValueError, TypeError) as exc:
-        return to_json({"error": str(exc)})
+    except ValueError:
+        return to_json({"error": "Unknown timezone."})
 
     # PostgreSQL DOW: Sunday=0, Monday=1, ..., Saturday=6.
     postgres_day = (requested_date.weekday() + 1) % 7
@@ -318,6 +325,10 @@ def book_appointment(
 
     try:
         tz = get_timezone(timezone_name)
+    except ValueError:
+        return to_json({"error": "Unknown timezone."})
+
+    try:
         requested = datetime.fromisoformat(appointment_at)
 
         if requested.tzinfo is None:
@@ -326,8 +337,11 @@ def book_appointment(
             })
 
         local_slot = requested.astimezone(tz)
-    except (ValueError, TypeError) as exc:
-        return to_json({"error": str(exc)})
+    except (ValueError, TypeError):
+        return to_json({
+            "error": "appointment_at must be an ISO 8601 date-time with a "
+                     "timezone offset, such as 2026-11-30T09:00:00+05:30."
+        })
 
     if local_slot <= datetime.now(tz):
         return to_json({"error": "Appointments must be booked in the future."})
@@ -503,8 +517,8 @@ def get_appointment(
 
     try:
         tz = get_timezone(timezone_name)
-    except ValueError as exc:
-        return to_json({"error": str(exc)})
+    except ValueError:
+        return to_json({"error": "Unknown timezone."})
 
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -538,4 +552,5 @@ def get_appointment(
 # =========================================================
 
 if __name__ == "__main__":
+    configure_logging()
     mcp.run(transport="stdio")

@@ -1,10 +1,15 @@
 import json
+import logging
 import os
 from urllib.parse import urlparse
 
 import requests
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
+
+from safe_logging import configure_logging, request_failure
+
+logger = logging.getLogger("who_icd_mcp")
 
 
 load_dotenv()
@@ -54,7 +59,7 @@ def get_access_token():
         return token, None
 
     except requests.RequestException as exc:
-        return None, {"error": f"WHO authentication failed: {exc}"}
+        return None, {"error": request_failure("WHO authentication", exc, logger)}
 
     except ValueError:
         return None, {"error": "WHO returned an invalid token response."}
@@ -85,7 +90,7 @@ def who_get(url, params=None):
         return {"error": "WHO ICD API request timed out."}
 
     except requests.RequestException as exc:
-        return {"error": f"WHO ICD API request failed: {exc}"}
+        return {"error": request_failure("WHO ICD API", exc, logger)}
 
     except ValueError:
         return {"error": "WHO returned invalid JSON."}
@@ -183,4 +188,5 @@ def get_icd11_entity(entity_uri: str):
 
 
 if __name__ == "__main__":
+    configure_logging()
     mcp.run(transport="stdio")

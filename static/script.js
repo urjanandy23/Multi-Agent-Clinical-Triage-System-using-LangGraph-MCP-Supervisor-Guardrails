@@ -166,6 +166,56 @@ function showResult(answer, threadId, data = {}) {
   }
 }
 
+// Urgency levels: text label (never colour alone) plus, for emergency
+// and urgent, the recommended action shown above the answer.
+const TRIAGE_LEVELS = {
+  emergency: {
+    label: "Emergency",
+    action: "Contact emergency services now or go to the nearest emergency department."
+  },
+  urgent: {
+    label: "Urgent",
+    action: "Seek same-day care: contact a doctor or clinic today."
+  },
+  routine: { label: "Routine", action: "" },
+  self_care: { label: "Self-care", action: "" },
+  not_applicable: { label: "Not applicable", action: "" }
+};
+
+function showTriage(triage) {
+  const panel = document.getElementById("triagePanel");
+  const badge = document.getElementById("triageBadge");
+  const action = document.getElementById("triageAction");
+  const details = document.getElementById("triageDetails");
+  if (!panel || !badge || !action || !details) return;
+
+  const level = triage && TRIAGE_LEVELS[triage.urgency];
+
+  if (!level) {
+    panel.classList.add("hidden");
+    return;
+  }
+
+  badge.className = `triage-badge level-${triage.urgency}`;
+  badge.textContent = `Urgency: ${level.label}`;
+
+  action.textContent = level.action;
+  action.classList.toggle("hidden", !level.action);
+  panel.setAttribute("role", triage.urgency === "emergency" ? "alert" : "status");
+
+  const parts = [];
+  if (triage.red_flags && triage.red_flags.length) {
+    parts.push(`Warning signs mentioned: ${triage.red_flags.join(", ")}.`);
+  }
+  if (triage.rationale) parts.push(triage.rationale);
+  if (triage.urgency !== "not_applicable" && triage.confidence) {
+    parts.push(`Confidence: ${triage.confidence}.`);
+  }
+  details.textContent = parts.join(" ");
+
+  panel.classList.remove("hidden");
+}
+
 function updateConversationInfo() {
   const info = document.getElementById("conversationInfo");
   if (info) {
@@ -248,6 +298,7 @@ async function postClinical(message, confirm = null, actionId = null) {
 
     showWorkflow(data);
     showResult(data.answer, data.thread_id, data);
+    showTriage(data.triage);
     showConfirmation(data);
     return true;
 

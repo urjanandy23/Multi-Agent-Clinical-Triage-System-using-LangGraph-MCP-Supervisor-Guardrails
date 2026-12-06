@@ -1,7 +1,12 @@
 import json
+import logging
 
 import requests
 from mcp.server.fastmcp import FastMCP
+
+from safe_logging import configure_logging, request_failure
+
+logger = logging.getLogger("rxnorm_mcp")
 
 
 mcp = FastMCP("rxnorm-medication")
@@ -29,7 +34,7 @@ def get_request(endpoint, params):
         return {"error": "RxNorm request timed out."}
 
     except requests.RequestException as exc:
-        return {"error": f"RxNorm API request failed: {exc}"}
+        return {"error": request_failure("RxNorm API", exc, logger)}
 
     except ValueError:
         return {"error": "RxNorm returned invalid JSON."}
@@ -279,5 +284,6 @@ def get_rxnorm_drug_details(medication_name: str):
     })
 
 if __name__ == "__main__":
+    configure_logging()
     mcp.run(transport="stdio")
 

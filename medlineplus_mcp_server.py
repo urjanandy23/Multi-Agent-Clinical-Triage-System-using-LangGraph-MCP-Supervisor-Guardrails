@@ -1,10 +1,15 @@
 
 import json
+import logging
 import xml.etree.ElementTree as ET
 
 import requests
 from html.parser import HTMLParser
 from mcp.server.fastmcp import FastMCP
+
+from safe_logging import configure_logging
+
+logger = logging.getLogger("medlineplus_mcp")
 
 
 
@@ -402,11 +407,14 @@ def get_medlineplus_drug_details(
         })
 
     except Exception as exc:
+        logger.warning("MedlinePlus page retrieval failed: %s",
+                       type(exc).__name__)
         return json.dumps({
-            "error": f"MedlinePlus page retrieval failed: {exc}",
+            "error": "MedlinePlus page retrieval failed.",
             "results": [],
         })
 
 
 if __name__ == "__main__":
+    configure_logging()
     mcp.run(transport="stdio")

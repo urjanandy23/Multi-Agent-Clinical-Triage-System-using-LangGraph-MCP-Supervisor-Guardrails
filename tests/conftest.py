@@ -26,16 +26,47 @@ class FakeLLMResponse:
         self.content = content
 
 
+class FakeStructuredLLM:
+    def __init__(self, parent, schema):
+        self.parent = parent
+        self.schema = schema
+
+    async def ainvoke(self, prompt, *args, **kwargs):
+        name = self.schema.__name__
+        self.parent.structured_prompts.append((name, prompt))
+
+        if name not in self.parent.structured:
+            # Unconfigured structured calls fail, so the code under test
+            # takes its deterministic fallback (rules / keyword router).
+            raise RuntimeError(f"no fake structured response for {name}")
+
+        response = self.parent.structured[name]
+
+        if isinstance(response, Exception):
+            raise response
+
+        return response(prompt) if callable(response) else response
+
+
 class FakeLLM:
-    """Records prompts and returns a fixed answer."""
+    """Records prompts and returns a fixed answer.
+
+    structured maps a schema class name -> dict | callable | Exception for
+    with_structured_output(schema).ainvoke().
+    """
 
     def __init__(self, answer: str = "Mock LLM answer."):
         self.answer = answer
         self.prompts: list = []
+        self.structured: dict = {}
+        self.structured_prompts: list = []
 
     async def ainvoke(self, prompt, *args, **kwargs):
         self.prompts.append(prompt)
         return FakeLLMResponse(self.answer)
+
+    def with_structured_output(self, schema, **kwargs):
+        return FakeStructuredLLM(self, schema)
 
 
 class FakeMCP:

@@ -5,6 +5,8 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+from safe_logging import configure_logging
+
 
 # =========================================================
 # Configuration
@@ -252,4 +254,5 @@ def find_interactions_for_drug(
 # =========================================================
 
 if __name__ == "__main__":
+    configure_logging()
     mcp.run(transport="stdio")

@@ -45,6 +45,9 @@ llm = ChatGroq(
     model="openai/gpt-oss-120b",
     api_key=require_env("GROQ_API_KEY"),
     temperature=0,
+    # Retries, backoff and timeouts are handled by backend.invoke_llm;
+    # SDK retries would multiply them.
+    max_retries=0,
 )
 
 
