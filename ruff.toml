@@ -1,0 +1,7 @@
+# Lint baseline for the hardening work: pyflakes + core pycodestyle errors.
+# Ruff 0.17 enables a much larger default rule set; this keeps the check
+# focused on real defects (unused/undefined names, syntax, bad comparisons).
+extend-exclude = ["backups"]
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
