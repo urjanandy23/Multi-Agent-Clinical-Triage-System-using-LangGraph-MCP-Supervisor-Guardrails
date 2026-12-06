@@ -229,3 +229,8 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - Clinical or mental-health review of the self-harm wording.
   - The UI showing the self-harm reply and the warning note: not checked in the browser this phase. `output_guardrail_actions` is returned by the API but not displayed in the UI.
   - Paraphrased injections, which the regex list does not catch.
+
+### Phase 3b (prompt-length decision)
+- Decision: keep the shorter answers. The "400-700 words" target is replaced by "Keep answers short and direct". A grounding rule is added: "Do not give examples, conditions or links that are not in the retrieved sources." The rules are now 3,994 characters.
+- Re-ran the comparison for "What causes chest pain?" only, one sample per prompt. The new answer listed only the source's four categories (heart, lung, digestive problems, muscle strain) and its warning signs. The invented "angina", "heart attack" and "acid reflux" examples from the Phase 3 run did not appear. A single sample shows the change but does not prove it is stable.
+- `CLAUDE.md`, `.claude/` and `reports/` are added to `.gitignore`.

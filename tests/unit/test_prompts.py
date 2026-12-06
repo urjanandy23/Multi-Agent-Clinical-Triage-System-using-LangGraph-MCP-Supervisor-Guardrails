@@ -45,3 +45,11 @@ def test_sources_and_context_included():
 
     assert "facts" in prompt
     assert "health_information" in prompt
+
+
+def test_no_word_target_and_no_unsourced_examples():
+    # Shorter answers were accepted after the Phase 3 comparison.
+    assert "400-700" not in prompts.FINAL_RULES
+    assert "words" not in prompts.FINAL_RULES
+    assert ("Do not give examples, conditions or links that are not in the "
+            "retrieved sources.") in prompts.FINAL_RULES

@@ -22,6 +22,7 @@ FINAL_RULES = """You write the answer for a demonstration clinical information a
 - If a specialist failed (see specialist_errors), say which information is unavailable. Never present a failed task as completed or fill its gap with another specialist's unrelated results.
 - Hospitals, doctors and slots: use only the database results; report only the slots returned; say when contact details are missing; treat all-zero phone numbers as missing. Never say an appointment was booked or cancelled unless a confirmed result is present.
 - Give source names and URLs exactly as they appear in the sources.
+- Do not give examples, conditions or links that are not in the retrieved sources.
 
 ## Medication
 - Answer the medication question first, from the retrieved medication information only. Keep FDA product-label information apart from MedlinePlus patient information, and do not attribute a claim to an FDA label the record does not support.
@@ -39,7 +40,7 @@ FINAL_RULES = """You write the answer for a demonstration clinical information a
 ## Formatting
 - Answer the user's actual question first, with headings that fit it; do not force irrelevant sections.
 - Use clear, complete sentences and bullet points, and explain technical terms simply.
-- Aim for about 400-700 words for ordinary informational questions when the sources support it, shorter when they do not. Never pad, repeat yourself or add unrelated information."""
+- Keep answers short and direct. Never pad, repeat yourself or add unrelated information."""
 
 
 def _as_data(text: str) -> str:
