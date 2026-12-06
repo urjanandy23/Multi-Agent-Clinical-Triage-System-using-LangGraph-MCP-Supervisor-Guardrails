@@ -50,32 +50,32 @@
           placeholder="Example: I have had a headache and mild fever since yesterday. What should I consider?"
         ></textarea>
 
-        <button id="sendBtn" onclick="sendMessage()">
+        <button id="sendBtn">
           <span id="btnText">Analyze Request</span>
           <span id="btnLoader" class="loader hidden"></span>
         </button>
       </div>
 
       <div class="approval-actions">
-        <button id="newConversationBtn" class="revise-btn" onclick="newConversation()">
+        <button id="newConversationBtn" class="revise-btn">
           New conversation
         </button>
       </div>
 
       <div class="quick-prompts">
-        <button onclick="setPrompt('I have a headache and mild fever. What information should I consider?')">
+        <button data-prompt="I have a headache and mild fever. What information should I consider?">
           Symptoms
         </button>
 
-        <button onclick="setPrompt('What are the common side effects and safety precautions of paracetamol?')">
+        <button data-prompt="What are the common side effects and safety precautions of paracetamol?">
           Drug Safety
         </button>
 
-        <button onclick="setPrompt('Find hospitals and doctors available for general consultation.')">
+        <button data-prompt="Find hospitals and doctors available for general consultation.">
           Hospitals
         </button>
 
-        <button onclick="setPrompt('Explain the ICD-10 classification of type 2 diabetes.')">
+        <button data-prompt="Explain the ICD-10 classification of type 2 diabetes.">
           ICD Information
         </button>
       </div>
@@ -104,8 +104,8 @@
         <h2>Confirmation required</h2>
         <p id="confirmSummary"></p>
         <div class="approval-actions">
-          <button id="confirmBtn" class="approve-btn" onclick="confirmPendingAction(true)">Confirm</button>
-          <button id="cancelBtn" class="revise-btn" onclick="confirmPendingAction(false)">Cancel request</button>
+          <button id="confirmBtn" class="approve-btn">Confirm</button>
+          <button id="cancelBtn" class="revise-btn">Cancel request</button>
         </div>
       </div>
     </section>
@@ -118,8 +118,8 @@
         </div>
 
         <div class="result-actions">
-          <button class="copy-btn" onclick="copyResult()">Copy</button>
-          <button class="download-btn" onclick="downloadPDF()">Download PDF</button>
+          <button class="copy-btn">Copy</button>
+          <button class="download-btn">Download PDF</button>
         </div>
       </div>
 
@@ -150,9 +150,18 @@
     <span id="conversationInfo">Conversation ID: new conversation</span>
   </footer>
 
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-  <script src="/static/script.js?v=6"></script>
+  <!-- Pinned versions; integrity hashes checked against both the cdnjs
+       API and the served bytes on 2026-12-07. -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/18.4.0/lib/marked.umd.min.js"
+          integrity="sha512-0vzQ7qXCUs90RhV6IozkY6WyD3E0j3QYu6nvINIPVz/hD+BOL08O+JzMTeWe6iUF7CDT1pUcEHT3gOo0QWabKA=="
+          crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.5.1/purify.min.js"
+          integrity="sha512-Gax0tQQhImGYpKEOVM84Ih7gAPk3ifSw5tI+89dITqqpE0/a8j890GlATmDT/RhsNjkwmtb/zm69uxDUF2RfTg=="
+          crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"
+          integrity="sha512-GsLlZN/3F2ErC5ifS5QtgpiJtWd43JWSuIgh7mbzZ8zBps+dvLusV+eNQATqgA/HdeKFVgA5v3S/cIrLF7QnIg=="
+          crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="/static/script.js?v=7"></script>
 </body>
 </html>
 

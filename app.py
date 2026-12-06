@@ -108,6 +108,32 @@ app = FastAPI(
 )
 
 
+# Scripts only from this origin and the pinned cdnjs files (SRI-checked in
+# index.html); no inline script. Inline styles are allowed because
+# html2pdf.js sets element styles when building the PDF.
+CONTENT_SECURITY_POLICY = "; ".join([
+    "default-src 'self'",
+    "script-src 'self' https://cdnjs.cloudflare.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 app.mount(
     "/static",
     StaticFiles(directory=str(BASE_DIR / "static")),

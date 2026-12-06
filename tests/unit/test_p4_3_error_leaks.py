@@ -151,3 +151,110 @@ def test_api_500_not_in_response(monkeypatch, caplog):
     assert_no_leak(body)
     assert SECRET in caplog.text
     assert body["request_id"] in caplog.text
+
+
+# ---------------------------------------------------------
+# P4-3 (rest): no exception text anywhere in client-facing code
+# ---------------------------------------------------------
+
+def test_no_exception_text_in_tracked_code():
+    import re
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    files = subprocess.run(
+        ["git", "ls-files", "*.py"], cwd=root, capture_output=True,
+        text=True, check=True,
+    ).stdout.split()
+    pattern = re.compile(r"str\(exc\)|\{exc\}|repr\(exc\)|technical detail",
+                         re.IGNORECASE)
+
+    offenders = [
+        name for name in files
+        if not name.startswith("tests/")
+        and pattern.search((root / name).read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+
+
+# ---------------------------------------------------------
+# P4-1: XSS defences
+# ---------------------------------------------------------
+
+def _client(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import app as app_module
+
+    monkeypatch.setenv("CHECKPOINTER", "memory")
+    return TestClient(app_module.app), app_module
+
+
+def test_csp_header_on_page_and_api(monkeypatch):
+    client, app_module = _client(monkeypatch)
+
+    async def fake_run(**kwargs):
+        return {"answer": "ok"}
+
+    monkeypatch.setattr(app_module.backend, "run_clinical_agent", fake_run)
+
+    with client:
+        responses = [
+            client.get("/"),
+            client.post("/api/clinical", json={"message": "hello"}),
+        ]
+
+    for response in responses:
+        csp = response.headers["content-security-policy"]
+        directives = dict(
+            (part.split()[0], part.split()[1:])
+            for part in csp.split(";") if part.strip()
+        )
+        assert directives["default-src"] == ["'self'"]
+        assert "'unsafe-inline'" not in directives["script-src"]
+        assert "'unsafe-eval'" not in directives["script-src"]
+        assert directives["object-src"] == ["'none'"]
+        assert directives["frame-ancestors"] == ["'none'"]
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def _page():
+    from pathlib import Path
+
+    return (Path(__file__).resolve().parents[2] / "templates" / "index.html"
+            ).read_text(encoding="utf-8")
+
+
+def test_cdn_scripts_pinned_with_sri():
+    import re
+
+    tags = re.findall(r"<script[^>]*src=\"https://[^>]*>", _page())
+
+    assert len(tags) == 3
+    for tag in tags:
+        assert re.search(r"/\d+\.\d+\.\d+/", tag), tag  # exact version
+        assert 'integrity="sha512-' in tag, tag
+        assert 'crossorigin="anonymous"' in tag, tag
+    assert any("dompurify/3.5.1/purify.min.js" in tag for tag in tags)
+
+
+def test_no_inline_event_handlers_or_scripts():
+    import re
+
+    page = _page()
+    assert not re.search(r"\son[a-z]+\s*=", page)
+    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", page)
+
+
+def test_markdown_is_sanitised_before_innerhtml():
+    import re
+    from pathlib import Path
+
+    script = (Path(__file__).resolve().parents[2] / "static" / "script.js"
+              ).read_text(encoding="utf-8")
+
+    assignments = re.findall(r"\.innerHTML\s*=\s*([^;]+);", script)
+    for value in assignments:
+        assert value.strip() in ('""', "sanitizeHtml(marked.parse(markdown || \"\"))"), value
+    assert "DOMPurify.sanitize(" in script

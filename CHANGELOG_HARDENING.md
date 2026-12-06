@@ -234,3 +234,16 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
 - Decision: keep the shorter answers. The "400-700 words" target is replaced by "Keep answers short and direct". A grounding rule is added: "Do not give examples, conditions or links that are not in the retrieved sources." The rules are now 3,994 characters.
 - Re-ran the comparison for "What causes chest pain?" only, one sample per prompt. The new answer listed only the source's four categories (heart, lung, digestive problems, muscle strain) and its warning signs. The invented "angina", "heart attack" and "acid reflux" examples from the Phase 3 run did not appear. A single sample shows the change but does not prove it is stable.
 - `CLAUDE.md`, `.claude/` and `reports/` are added to `.gitignore`.
+
+### Item 1: XSS and error leakage (P4-1, rest of P4-3)
+- **Markdown rendering.** Rendered Markdown goes through `DOMPurify.sanitize` before `innerHTML`. If marked or DOMPurify fails to load, the answer is shown as plain text (fail closed).
+- **Pinned libraries.** marked 18.4.0 (`lib/marked.umd.min.js`), DOMPurify 3.5.1 and html2pdf.js 0.10.1 are all loaded from cdnjs with `integrity="sha512-..."`, `crossorigin="anonymous"` and `referrerpolicy="no-referrer"`. Each hash matched in two places: the value cdnjs publishes and a sha512 computed from the bytes served on 2026-12-07. marked was previously unpinned from jsDelivr; it now comes from cdnjs, so only one CDN host is allowed. html2pdf.js stays on 0.10.1.
+- **CSP.** Middleware sets the `Content-Security-Policy`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` headers on every response.
+  - `script-src` allows `'self'` and cdnjs only: no inline script and no eval. To make this possible, the inline `onclick` attributes were moved to `addEventListener` in `script.js`.
+  - `style-src` keeps `'unsafe-inline'`, because html2pdf.js sets element styles when it builds the PDF. Inline styles are a smaller risk than inline scripts, but this is a trade-off.
+- **Error leakage.** A scan test checks the tracked Python files outside `tests/` for `str(exc)`, `{exc}`, `repr(exc)` and "technical detail", and finds none. The untracked, gitignored `backups/` folder still has them, but it is not served. The existing tests that force an exception in a specialist, in an inline specialist handler, in the outer handler and in the API still pass.
+- **Browser check** (uvicorn with in-memory state; the page loaded the pinned files under the CSP). `showResult` was given an answer containing `<img src=x onerror=alert(1)>` and `<script>alert(1)</script>`, with `window.alert` replaced by a counter:
+  - The rendered HTML was `<p>Answer text <img src="x"> and  end <strong>bold</strong></p>`. The handler and the script were removed, and the alert count stayed at 0.
+  - The console showed one `script-src-attr` CSP violation from `purify.min.js`. The browser blocked the `onerror` attribute while DOMPurify parsed the untrusted HTML, so the CSP acted as a second layer.
+  - The quick-prompt buttons worked, and html2pdf produced a 4,844-byte PDF blob under the CSP. No file was downloaded.
+  - Not checked: a real LLM answer that echoes HTML. The payload was passed to the rendering function directly.

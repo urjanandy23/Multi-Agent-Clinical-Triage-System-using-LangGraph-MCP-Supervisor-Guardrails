@@ -52,9 +52,15 @@ function hideError() {
   errorBox.textContent = "";
 }
 
+// Answers can contain text from external sources, so rendered Markdown is
+// always sanitised. Without DOMPurify, plain text only (fail closed).
+function sanitizeHtml(html) {
+  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
+}
+
 function renderMarkdown(element, markdown) {
-  if (typeof marked !== "undefined") {
-    element.innerHTML = marked.parse(markdown || "");
+  if (typeof marked !== "undefined" && typeof DOMPurify !== "undefined") {
+    element.innerHTML = sanitizeHtml(marked.parse(markdown || ""));
   } else {
     element.innerText = markdown || "";
   }
@@ -360,7 +366,30 @@ function newConversation() {
   });
 }
 
-document.addEventListener("DOMContentLoaded", updateConversationInfo);
+// Handlers are attached here, not with inline onclick attributes, so the
+// Content-Security-Policy can forbid inline script.
+function bindControls() {
+  const on = (selector, handler) => {
+    const element = document.querySelector(selector);
+    if (element) element.addEventListener("click", handler);
+  };
+
+  on("#sendBtn", sendMessage);
+  on("#newConversationBtn", newConversation);
+  on("#confirmBtn", () => confirmPendingAction(true));
+  on("#cancelBtn", () => confirmPendingAction(false));
+  on(".copy-btn", copyResult);
+  on(".download-btn", downloadPDF);
+
+  document.querySelectorAll("button[data-prompt]").forEach((button) => {
+    button.addEventListener("click", () => setPrompt(button.dataset.prompt));
+  });
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  updateConversationInfo();
+  bindControls();
+});
 
 
 function copyResult() {
