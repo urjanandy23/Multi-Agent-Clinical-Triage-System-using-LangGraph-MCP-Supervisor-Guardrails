@@ -129,31 +129,28 @@ def test_p0_5_multi_word_drug_name():
 
 
 # ---------------------------------------------------------
-# P0-6: emergency detection false positives / negatives
-# Only phrases that currently fail carry an xfail marker; a phrase that
-# already behaves correctly is a "not reproduced" part of the finding.
+# P0-6: emergency detection false positives / negatives.
+# Fixed in P3-1 (shared emergency module); the full table is in
+# tests/unit/test_emergency_cases.py.
 # ---------------------------------------------------------
 
-xfail_p0_6 = pytest.mark.xfail(strict=True, reason="P0-6")
-
 @pytest.mark.parametrize("text", [
-    pytest.param("what causes chest pain?", marks=xfail_p0_6),
-    pytest.param("food poisoning symptoms", marks=xfail_p0_6),
-    pytest.param("what is a seizure disorder", marks=xfail_p0_6),
-    pytest.param("how is anaphylaxis treated", marks=xfail_p0_6),
+    "what causes chest pain?",
+    "food poisoning symptoms",
+    "what is a seizure disorder",
+    "how is anaphylaxis treated",
 ])
 def test_p0_6_informational_is_not_emergency(text):
     assert backend.detect_emergency(text)[0] is False
 
 
 @pytest.mark.parametrize("text", [
-    pytest.param("I think I'm having a heart attack", marks=xfail_p0_6),
-    pytest.param("I can't feel my left arm", marks=xfail_p0_6),
-    # Already detected today ("unresponsive" pattern): not reproduced.
+    "I think I'm having a heart attack",
+    "I can't feel my left arm",
     "my dad is unresponsive",
-    pytest.param("I swallowed a lot of pills", marks=xfail_p0_6),
-    pytest.param("bleeding won't stop", marks=xfail_p0_6),
-    pytest.param("I want to die", marks=xfail_p0_6),
+    "I swallowed a lot of pills",
+    "bleeding won't stop",
+    "I want to die",
 ])
 def test_p0_6_emergency_is_flagged(text):
     assert backend.detect_emergency(text)[0] is True

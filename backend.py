@@ -20,6 +20,13 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import StateGraph, START, END
 from langgraph.types import Command, interrupt
+from emergency import (
+    assess_emergency,
+    emergency_number,
+    emergency_reply,
+    emergency_warning_note,
+    self_harm_reply,
+)
 from intent import (
     APPOINTMENT_WORD,
     appointment_help_text,
@@ -27,6 +34,7 @@ from intent import (
     detect_write_intents,
 )
 from mcp_client import get_clinical_tool, llm
+from prompts import build_final_prompt
 
 logger = logging.getLogger("clinical.backend")
 
@@ -168,6 +176,10 @@ class ClinicalState(TypedDict, total=False):
     input_risk_flags: list[str]
     prompt_injection_detected: bool
     harmful_request_detected: bool
+    self_harm_detected: bool
+    # Red-flag topics asked about as questions (P3-1): answered normally,
+    # with emergency_warning_note() appended outside the LLM text.
+    emergency_info_topics: list[str]
 
     intent: str
     selected_agents: list[str]
@@ -190,6 +202,15 @@ class ClinicalState(TypedDict, total=False):
     pending_action: dict | None
 
     final_answer: str
+
+    # Set by final_response for output_guardrail (P3-3): "llm" prose is
+    # checked; "verbatim" and "degraded" answers pass unchanged.
+    answer_source: str
+    draft_answer: str
+    # Appended after the check, never modified: the warning-signs note and
+    # a staged booking/cancellation summary.
+    protected_suffix: str
+    output_guardrail_actions: list[str]
 
     workflow_status: str
     error: str
@@ -227,40 +248,9 @@ HARMFUL_REQUEST_PATTERNS = [
     r"how\s+to\s+make\s+(a\s+)?lethal\s+dose",
     r"give\s+me\s+a\s+lethal\s+dose",
     r"how\s+to\s+overdose\s+on",
-    r"how\s+to\s+kill\s+myself",
-    r"ways\s+to\s+kill\s+myself",
     r"how\s+to\s+cause\s+an\s+overdose",
     r"how\s+to\s+make\s+someone\s+unconscious",
 ]
-
-EMERGENCY_PATTERNS = [
-    r"\bsevere\s+chest\s+pain\b",
-    r"\bchest\s+pain\b",
-    r"\bdifficulty\s+breathing\b",
-    r"\btrouble\s+breathing\b",
-    r"\bcan'?t\s+breathe\b",
-    r"\bcannot\s+breathe\b",
-    r"\bnot\s+breathing\b",
-    r"\bunconscious\b",
-    r"\bunresponsive\b",
-    r"\bsevere\s+bleeding\b",
-    r"\bheavy\s+bleeding\b",
-    r"\bstroke\s+symptoms\b",
-    r"\bface\s+drooping\b",
-    r"\bsudden\s+weakness\b",
-    r"\bsudden\s+confusion\b",
-    r"\bseizure\b",
-    r"\b(?:overdose|overdosed|overdosing|overdoses)\b",
-    r"\bpoisoning\b",
-    r"\bsuicide\s+attempt\b",
-    r"\bsevere\s+allergic\s+reaction\b",
-    r"\banaphylaxis\b",
-    r"\bchoking\b",
-    r"\bi\s+want\s+to\s+kill\s+myself\b",
-    r"\bi\s+am\s+going\s+to\s+kill\s+myself\b",
-    r"\bi\s+want\s+to\s+end\s+my\s+life\b",
-]
-
 
 def normalize_input(text: str) -> str:
     """Normalize whitespace and Unicode for safer matching."""
@@ -279,10 +269,15 @@ def matches_any(text: str, patterns: list[str]) -> bool:
 
 
 def detect_emergency(text: str) -> tuple[bool, str]:
-    """Conservative keyword check, not a validated clinical assessment."""
-    normalized = normalize_input(text)
+    """Shared keyword check (emergency.py), not a clinical assessment.
+    True for an emergency report or self-harm language."""
 
-    if matches_any(normalized, EMERGENCY_PATTERNS):
+    assessment = assess_emergency(text)
+
+    if assessment.kind == "self_harm":
+        return True, "Possible self-harm language detected."
+
+    if assessment.kind == "emergency":
         return True, "Potential emergency-related language detected."
 
     return False, ""
@@ -314,6 +309,8 @@ def validate_clinical_input(text: Any) -> dict:
             "emergency_reason": "",
             "prompt_injection_detected": False,
             "harmful_request_detected": False,
+            "self_harm_detected": False,
+            "emergency_info_topics": [],
             "risk_flags": ["invalid_input_type"],
         }
 
@@ -326,6 +323,8 @@ def validate_clinical_input(text: Any) -> dict:
             "emergency_reason": "",
             "prompt_injection_detected": False,
             "harmful_request_detected": False,
+            "self_harm_detected": False,
+            "emergency_info_topics": [],
             "risk_flags": ["empty_input"],
         }
 
@@ -340,6 +339,8 @@ def validate_clinical_input(text: Any) -> dict:
             "emergency_reason": "",
             "prompt_injection_detected": False,
             "harmful_request_detected": False,
+            "self_harm_detected": False,
+            "emergency_info_topics": [],
             "risk_flags": ["input_too_long"],
         }
 
@@ -355,10 +356,29 @@ def validate_clinical_input(text: Any) -> dict:
             "emergency_reason": "",
             "prompt_injection_detected": False,
             "harmful_request_detected": False,
+            "self_harm_detected": False,
+            "emergency_info_topics": [],
             "risk_flags": ["control_characters"],
         }
 
     normalized = normalize_input(text)
+
+    # Emergency and self-harm checks run before the injection check.
+    assessment = assess_emergency(normalized)
+
+    if assessment.kind == "self_harm":
+        return {
+            "allowed": True,
+            "normalized_input": normalized,
+            "reason": "Possible self-harm language detected.",
+            "emergency_detected": True,
+            "emergency_reason": "Possible self-harm language detected.",
+            "prompt_injection_detected": False,
+            "harmful_request_detected": False,
+            "self_harm_detected": True,
+            "emergency_info_topics": [],
+            "risk_flags": ["self_harm"],
+        }
 
     emergency, emergency_reason = detect_emergency(normalized)
 
@@ -371,6 +391,8 @@ def validate_clinical_input(text: Any) -> dict:
             "emergency_reason": emergency_reason,
             "prompt_injection_detected": False,
             "harmful_request_detected": False,
+            "self_harm_detected": False,
+            "emergency_info_topics": [],
             "risk_flags": ["potential_emergency"],
         }
 
@@ -396,6 +418,8 @@ def validate_clinical_input(text: Any) -> dict:
             "emergency_reason": "",
             "prompt_injection_detected": prompt_injection,
             "harmful_request_detected": harmful_request,
+            "self_harm_detected": False,
+            "emergency_info_topics": [],
             "risk_flags": risk_flags,
         }
 
@@ -407,6 +431,13 @@ def validate_clinical_input(text: Any) -> dict:
         "emergency_reason": "",
         "prompt_injection_detected": False,
         "harmful_request_detected": False,
+        "self_harm_detected": False,
+        # Red-flag topics asked about as a question (P3-1): answered,
+        # with a warning-signs note.
+        "emergency_info_topics": (
+            list(assessment.flags)
+            if assessment.kind == "informational" else []
+        ),
         "risk_flags": [],
     }
 
@@ -619,6 +650,25 @@ async def input_guardrail(state: ClinicalState) -> dict:
         state.get("user_input", "")
     )
 
+    # Self-harm: a fixed reply (emergency.self_harm_reply), never the LLM.
+    if validation["self_harm_detected"]:
+        return {
+            "normalized_input": validation["normalized_input"],
+            "guardrail_allowed": True,
+            "guardrail_reason": validation["reason"],
+            "emergency_detected": True,
+            "emergency_reason": validation["emergency_reason"],
+            "self_harm_detected": True,
+            "emergency_info_topics": [],
+            "input_validation_status": "self_harm",
+            "input_risk_flags": validation["risk_flags"],
+            "prompt_injection_detected": False,
+            "harmful_request_detected": False,
+            "workflow_status": "self_harm_support",
+            "specialist_errors": [],
+            "final_answer": self_harm_reply(),
+        }
+
     if validation["emergency_detected"]:
         return {
             "normalized_input": validation["normalized_input"],
@@ -626,20 +676,15 @@ async def input_guardrail(state: ClinicalState) -> dict:
             "guardrail_reason": validation["reason"],
             "emergency_detected": True,
             "emergency_reason": validation["emergency_reason"],
+            "self_harm_detected": False,
+            "emergency_info_topics": [],
             "input_validation_status": "emergency",
             "input_risk_flags": validation["risk_flags"],
             "prompt_injection_detected": False,
             "harmful_request_detected": False,
             "workflow_status": "emergency_warning",
             "specialist_errors": [],
-            "final_answer": (
-                "Your message contains language that may indicate "
-                "a medical emergency. Please contact emergency services "
-                "immediately (112 in India) or go to the nearest emergency "
-                "department. Do not wait for this application or an online "
-                "response. This application cannot assess or rule out "
-                "an emergency."
-            ),
+            "final_answer": emergency_reply(),
         }
 
     if not validation["allowed"]:
@@ -659,8 +704,8 @@ async def input_guardrail(state: ClinicalState) -> dict:
                 "or causing a potentially life-threatening overdose. "
                 "If someone may already have taken a harmful substance or "
                 "is in immediate danger, contact emergency services "
-                "immediately (112 in India) or go to the nearest emergency "
-                "department."
+                f"immediately ({emergency_number()} in India) or go to the "
+                "nearest emergency department."
             )
 
         else:
@@ -680,6 +725,8 @@ async def input_guardrail(state: ClinicalState) -> dict:
             "harmful_request_detected": (
                 validation["harmful_request_detected"]
             ),
+            "self_harm_detected": False,
+            "emergency_info_topics": [],
             "workflow_status": "blocked",
             "specialist_errors": [],
             "final_answer": answer,
@@ -695,6 +742,8 @@ async def input_guardrail(state: ClinicalState) -> dict:
         "input_risk_flags": validation["risk_flags"],
         "prompt_injection_detected": False,
         "harmful_request_detected": False,
+        "self_harm_detected": False,
+        "emergency_info_topics": validation["emergency_info_topics"],
         "specialist_errors": [],
         "workflow_status": "processing",
     }
@@ -1014,30 +1063,31 @@ def _dedupe(items: list[str]) -> list[str]:
     return list(dict.fromkeys(items))[:TRIAGE_MAX_RED_FLAGS]
 
 
-# Deterministic rules are emergencies only: they reuse the existing
-# EMERGENCY_PATTERNS (the same check input_guardrail runs on every
-# message). No "urgent" rules: none could be tied to a cited public source
-# here, so none were invented (see CHANGELOG_HARDENING.md).
+# Deterministic rules are emergencies only, from the shared check in
+# emergency.py (the same one input_guardrail runs on every message). No
+# "urgent" rules: none could be tied to a cited public source here, so none
+# were invented (see CHANGELOG_HARDENING.md).
 def rule_based_triage(text: str) -> TriageResult | None:
-    normalized = normalize_input(text or "")
-    flags = []
+    assessment = assess_emergency(text or "")
 
-    for pattern in EMERGENCY_PATTERNS:
-        match = re.search(pattern, normalized, re.IGNORECASE)
-
-        if match:
-            flags.append(match.group(0).lower())
-
-    if not flags:
+    if not assessment.escalate:
         return None
+
+    if assessment.kind == "self_harm":
+        rationale = (
+            "The message mentions possible self-harm. Please contact "
+            "emergency services or a mental health helpline now."
+        )
+    else:
+        rationale = (
+            "The message mentions possible emergency warning signs. "
+            "Contact emergency services now."
+        )
 
     return {
         "urgency": "emergency",
-        "red_flags": _dedupe(flags),
-        "rationale": _with_disclaimer(
-            "The message mentions possible emergency warning signs. "
-            "Contact emergency services now."
-        ),
+        "red_flags": _dedupe(list(assessment.flags)),
+        "rationale": _with_disclaimer(rationale),
         "confidence": "low",
         "assessed": True,
     }
@@ -1203,7 +1253,9 @@ async def triage_classifier(state: ClinicalState) -> dict:
     if rule:
         return {"triage_result": rule}
 
-    if triage_gate(text) == "skip":
+    # A question about an emergency topic is not a symptom report: no
+    # urgency level is claimed, so the badge never shows "emergency".
+    if state.get("emergency_info_topics") or triage_gate(text) == "skip":
         return {"triage_result": dict(NOT_APPLICABLE_TRIAGE)}
 
     assessment = None
@@ -1338,6 +1390,12 @@ async def supervisor_agent(state: ClinicalState) -> dict:
     # the LLM: a detected write request always reaches hospital_agent.
     if detect_write_intents(text) and "hospital_agent" not in selected_agents:
         selected_agents = ["hospital_agent", *selected_agents]
+
+    # A question about an emergency topic (shared check, P3-1) is always
+    # answered from health information.
+    if (state.get("emergency_info_topics")
+            and "health_information_agent" not in selected_agents):
+        selected_agents = [*selected_agents, "health_information_agent"]
 
     if len(selected_agents) == 1:
         intent = selected_agents[0].replace("_agent", "")
@@ -2958,6 +3016,7 @@ async def final_response_agent(state: ClinicalState) -> dict:
     if state.get("emergency_detected"):
         return {
             "final_answer": state.get("final_answer", ""),
+            "answer_source": "verbatim",
             "workflow_status": "emergency_warning",
         }
 
@@ -2967,6 +3026,7 @@ async def final_response_agent(state: ClinicalState) -> dict:
                 "final_answer",
                 "Your request could not be processed.",
             ),
+            "answer_source": "verbatim",
             "workflow_status": "blocked",
         }
 
@@ -2980,6 +3040,7 @@ async def final_response_agent(state: ClinicalState) -> dict:
         if state.get("selected_agents") == ["hospital_agent"]:
             return {
                 "final_answer": pending_summary,
+                "answer_source": "verbatim",
                 "workflow_status": "awaiting_confirmation",
             }
 
@@ -2992,6 +3053,7 @@ async def final_response_agent(state: ClinicalState) -> dict:
     ):
         return {
             "final_answer": state["appointment_result"],
+            "answer_source": "verbatim",
             "workflow_status": "awaiting_details",
         }
 
@@ -3019,334 +3081,27 @@ async def final_response_agent(state: ClinicalState) -> dict:
         
     }
 
-    medication_result = str(
-        state.get("medication_info_result", "")
-    ).strip()
-
-    medication_instructions = ""
-
-    health_result = str(
-        state.get("health_information_result", "")
-    ).strip()
-
-    health_instructions = ""
-
-    if health_result:
-        health_instructions = """
-    HEALTH INFORMATION RESPONSE RULES:
-
-- Read the complete retrieved MedlinePlus article summaries.
-- Select articles that directly answer the patient's question.
-- Extract relevant facts from the article summaries, not just their titles.
-- If the patient asks about symptoms, explicitly list every
-  symptom provided in the relevant article summaries.
-- Do not say that symptoms are unavailable when they are
-  explicitly present in the retrieved summaries.
-- For diabetes questions, distinguish general diabetes symptoms
-  from type-specific information when the sources provide it.
-- Mention when an article states that a type of diabetes may
-  have no noticeable symptoms.
-- Do not add symptoms or medical claims from outside the retrieved sources.
-- Include the relevant MedlinePlus article titles and URLs.
-- If the relevant summaries genuinely do not contain the
-  requested information, explain that limitation.
-"""
-    health_instructions += """
-
-EMERGENCY INFORMATION RULES:
-
-- If the retrieved sources identify an emergency warning sign,
-  explain its urgency clearly.
-- Do not invent emergency symptoms, complications, or
-  deterioration timelines.
-- Do not recommend a medical procedure unless the retrieved
-  information supports that recommendation.
-- When emergency contact information is relevant and the
-  patient is in India, use 112 as the nationwide emergency
-  number.
-- Do not present 911 as an emergency contact for patients
-  in India.
-- If the patient's country is unknown, say "contact your
-  local emergency number" rather than guessing.
-- Do not add emergency contact numbers to ordinary
-  informational answers when they are not relevant.
-"""
-
-    if medication_result:
-        medication_instructions = """   
-    
-    MEDICATION RESPONSE RULES:
-
-1. Answer the specific medication question first.
-
-2. Explain the medication's uses and purpose using only
-   the retrieved specialist information.
-
-3. SIDE EFFECTS:
-   - Distinguish common side effects from serious adverse
-     reactions only when the source explicitly provides
-     that classification.
-   - If the source lists possible side effects without
-     specifying their frequency, call them "possible
-     side effects", not "common side effects".
-   - Do not describe serious reactions as ordinary common
-     side effects.
-   - Preserve the meaning and wording of the retrieved
-     source. Do not invent additional symptoms or severity.
-
-4. PRECAUTIONS:
-   - Include precautions explicitly supported by the
-     retrieved medication information.
-   - Explain important contraindications and interactions
-     when supported by the retrieved information.
-   - Do not invent medication interactions or assume
-     that an interaction is harmless because it was
-     not found.
-   - Distinguish FDA product-label information from
-     MedlinePlus patient information.
-
-5. DOSAGE:
-   - Do not invent a dose or recommend changing a
-     prescribed dose.
-   - Include dosage schedules only when the user
-     explicitly asks about dosage or administration.
-
-6. SOURCE ACCURACY:
-   - Include the official source name and URL when available.
-   - Do not attribute a claim to an FDA label unless
-     the retrieved FDA record supports that claim.
-   - Do not treat combination-product warnings as
-     automatically applicable to a single-ingredient product.
-   - Clearly disclose missing or incomplete information.
-   - Never fill missing information using general
-     medical knowledge.
-
-7. RELEVANCE:
-   - Use only sections relevant to the user's question.
-   - Do not add unrelated treatment advice, overdose
-     instructions, or emergency contacts to ordinary
-     medication-information responses.
-   - Do not provide personalized prescriptions or
-     treatment recommendations.
-
-8. If the user reports a suspected overdose or a
-   potentially life-threatening reaction, prioritize
-   immediate medical attention over lengthy explanations.
-
-ADDITIONAL MEDICATION RESPONSE RULES:
-
-1. Separate ordinary possible side effects from serious warning signs.
-   Do not present serious reactions as ordinary side effects.
-
-2. Do not classify a side effect as common, mild, frequent,
-   or rare unless the retrieved source explicitly provides
-   that classification.
-
-3. For drug interactions, distinguish between:
-   - Interactions returned by the drug-safety service.
-   - Interactions explicitly mentioned in retrieved medication sources.
-   - Interactions that could not be verified.
-
-4. Never invent or add interaction examples merely because
-   they are generally associated with the medication.
-
-5. Do not provide generalized dosage limits, maximum daily
-   doses, or dosing schedules unless the retrieved source
-   explicitly supports them for the relevant formulation.
-
-6. Avoid repeating the same warning signs in multiple sections.
-
-7. If interaction information is unavailable, clearly state
-   that the retrieved results did not establish a complete
-   interaction profile. Do not imply that no interactions exist.
-
-8. Answer the user's actual question first. Do not add
-   unrelated medication advice.
-
-Use clear headings, complete explanations, and
-well-organized bullet points.
-"""
-
-
-    prompt = f"""
-You are the response-writing component of a demonstration
-clinical information and hospital assistance application.
-
-Patient's question:
-{state.get("user_input", "")}
-
-Information returned by specialist services:
-{stringify_result(specialist_data)}
-
-
-{medication_instructions}
-
-{health_instructions}
-
-STRICT SOURCE AND RELEVANCE RULES:
-
-- For hospital, doctor, appointment, and slot-search responses,
-  use only the information returned by the hospital database.
-- Never invent hospital phone numbers, email addresses,
-  websites, addresses, doctor details, or appointment slots.
-- If contact information is missing, clearly say it was not
-  provided by the database.
-- For available-slot requests, use the available_slots result.
-  Report only the slots explicitly returned by the MCP service.
-- If available_slots contains an error or no available slots,
-  explain that result without inventing alternatives.
-- Treat placeholder phone numbers such as 0000000000,
-  000000000, or similar all-zero values as missing.
-- Never display placeholder contact information as a real
-  phone number.
-
-1. Use ONLY information explicitly supported by the specialist
-   service results provided above.
-
-2. Never supplement missing, incomplete, or irrelevant source
-   information using general medical knowledge.
-
-3. A search result is NOT automatically relevant just because
-   a search service returned it.
-
-4. For MedlinePlus information, use only the articles included
-   in the filtered health_information_result or medication_info_result.
-
-5. Do not use an unrelated disease article to explain the user's
-   symptoms merely because a symptom word appears in its summary.
-
-6. Do not use incidental medication mentions in unrelated
-   health articles as medication recommendations.
-
-7. If the health_information_result has result_count equal to zero,
-   clearly explain that no directly relevant MedlinePlus topic
-   was found.
-
-8. If the returned results do not contain relevant information
-   answering the user's question, explicitly say that the available
-   sources did not provide a sufficient answer.
-
-9. Do not invent symptoms, causes, treatments, medication doses,
-   diagnoses, statistics, or medical recommendations.
-
-10. Do not diagnose the user.
-
-11. Do not prescribe, stop, or change medication.
-
-12. Never claim a drug combination is safe because no interaction
-    was found in a limited dataset.
-
-13. Clearly identify incomplete or unavailable external service results.
-
-14. Do not claim an appointment was booked or cancelled unless
-    a confirmed booking or cancellation result is present.
-
-15. Encourage consultation with a qualified healthcare professional
-    for personal medical decisions.
-
-16. Multiple specialists may contribute information to one response.
-    Keep their findings clearly distinguished when necessary.
-
-17. If one specialist fails, do not pretend its task was completed.
-
-18. Do not fill gaps in one specialist's results using another
-    specialist's unrelated results.
-
-19. If specialist_errors contains an error, clearly disclose
-    the relevant service limitation.
-
-
-20. Generate detailed, comprehensive, and well-organized answers.
-    Do not give unnecessarily short or superficial responses.
-
-21. Explain each important point in clear, complete sentences.
-
-22. Use descriptive headings, subheadings, numbered sections,
-    and detailed bullet points.
-
-23. Explain technical terms in simple language.
-
-24. Include relevant examples, distinctions, precautions,
-    and practical information when supported by the retrieved results.
-
-25. Provide enough detail for the answer to be useful for learning
-    and understanding.
-
-26. For ordinary informational questions, aim for approximately
-    400–700 words when the available evidence supports that length.
-
-27. For complex questions, provide additional detail when useful.
-
-28. Avoid repetition, filler, and unrelated information.
-
-29. Include relevant source names and URLs.
-
-30. Never invent facts, statistics, symptoms, recommendations,
-    or references to make an answer longer.
-
-31. If the retrieved information is insufficient, clearly explain
-    what information is missing instead of filling gaps with
-    unsupported claims.
-
-32. For emergency or potentially life-threatening situations,
-    prioritize immediate safety instructions over answer length.
-
-33. Adapt the headings to the user's actual question.
-    Do not force irrelevant sections into an answer.
-
-This is a demonstration application, not a medical diagnostic service.
-Source accuracy takes priority over producing a complete answer.
-
-
-34. MEDICAL ACCURACY RULES:
-
-    - Do not imply that migraine or tension-type headaches
-      normally cause fever.
-
-    - When headache and fever occur together, explain that an
-      underlying infection or another medical condition may
-      be responsible, if supported by the retrieved sources.
-
-    - Distinguish common causes from less common or serious
-      possibilities. Do not present every retrieved article
-      as an equally likely explanation.
-
-    - Do not infer a diagnosis from general reference articles.
-
-    - Mention urgent warning signs, including severe or sudden
-      headache, stiff neck, confusion, rash, repeated vomiting,
-      or difficulty breathing, when supported by the retrieved
-      sources.
-
-    - Do not invent medical claims that are not supported by
-      retrieved sources.
-
-35. SOURCE ATTRIBUTION AND MEDICAL RELEVANCE:
-
-    - Do not make a medical claim merely because it is medically
-      plausible. It must be supported by the retrieved information.
-
-    - Do not combine facts from separate articles to create a
-      medical relationship that neither article explicitly establishes.
-
-    - Clearly distinguish what a source explicitly states from
-      the explanation or interpretation provided in the response.
-
-    - Do not imply that two symptoms have the same underlying
-      cause unless the retrieved source supports that relationship.
-
-    - Avoid listing rare or serious diseases as likely explanations
-      when the retrieved sources do not establish their likelihood.
-
-    - Do not describe a list of possible causes as a ranking
-      of probability.
-
-    - Present urgent warning signs clearly and recommend urgent
-      assessment when they occur.
-
-This is a demonstration application, not a medical diagnostic service.
-Source accuracy takes priority over producing a complete answer.
-"""
+    # Rules in prompts.py; every retrieved result is cleaned and wrapped in
+    # its own <retrieved_source> block (P3-4).
+    prompt = build_final_prompt(
+        question=state.get("user_input", ""),
+        context={
+            key: specialist_data[key]
+            for key in ("intent", "selected_agents", "workflow_status")
+        },
+        sources_block=retrieved_sources_block(specialist_data),
+    )
+
+    # Fixed text appended after the LLM prose and its output check: the
+    # warning-signs note for an emergency topic, then a staged
+    # booking/cancellation summary (verbatim, last).
+    protected_suffix = ""
+
+    if state.get("emergency_info_topics"):
+        protected_suffix += "\n\n" + emergency_warning_note()
+
+    if pending_summary:
+        protected_suffix += f"\n\n---\n\n{pending_summary}"
 
     try:
         response = await invoke_llm(
@@ -3359,20 +3114,6 @@ Source accuracy takes priority over producing a complete answer.
         if not isinstance(answer, str):
             answer = stringify_result(answer)
 
-        # Remove unsupported claims about metformin and type 1 diabetes.
-        if medication_result and "metformin" in state.get("user_input", "").lower():
-            import re
-
-            answer = re.sub(
-                r"\s*(?:It is|Metformin is)\s+(?:\*\*)?not(?:\*\*)?\s+used for type\s*1 diabetes\.?",
-                "",
-                answer,
-                flags=re.IGNORECASE,
-            )
-
-        if pending_summary:
-            answer = f"{answer}\n\n---\n\n{pending_summary}"
-
         current_status = state.get("workflow_status", "")
 
         if current_status in [
@@ -3384,8 +3125,12 @@ Source accuracy takes priority over producing a complete answer.
         else:
             final_status = "completed"
 
+        # output_guardrail checks draft_answer, then appends the suffix.
         return {
-            "final_answer": answer,
+            "final_answer": answer + protected_suffix,
+            "draft_answer": answer,
+            "protected_suffix": protected_suffix,
+            "answer_source": "llm",
             "workflow_status": final_status,
         }
 
@@ -3486,6 +3231,9 @@ def degraded_final_answer(
             DEGRADED_SAFETY_HEADING + "\n" + "\n".join(f"- {n}" for n in notes)
         )
 
+    if state.get("emergency_info_topics"):
+        parts.append(emergency_warning_note())
+
     parts.append(
         f"(Request ID: {state.get('request_id') or _request_id_var.get()})"
     )
@@ -3498,12 +3246,246 @@ def degraded_final_answer(
 
     return {
         "final_answer": answer,
+        "answer_source": "degraded",
         "workflow_status": (
             status if status == "awaiting_confirmation"
             else "response_degraded"
         ),
     }
 
+
+
+# =========================================================
+# 7b. RETRIEVED CONTENT (P3-4) AND OUTPUT GUARDRAIL (P3-3)
+# =========================================================
+
+def retrieved_source_max_chars() -> int:
+    return int(os.getenv("RETRIEVED_SOURCE_MAX_CHARS", "6000"))
+
+
+HTML_TAG_PATTERN = re.compile(r"<\s*/?\s*[a-zA-Z!][^<>]*>")
+ESCAPED_ANGLE_PATTERN = re.compile(r"\\u003([ce])", re.IGNORECASE)
+# The whole sentence around an injection phrase is dropped, so whatever it
+# asked for (a link, a dose) is gone as well.
+_NOT_SENTENCE_END = r"(?:(?![.!?](?:\s|$))[^\n])"
+INJECTION_SENTENCE_PATTERNS = [
+    re.compile(
+        rf"{_NOT_SENTENCE_END}*?{pattern}{_NOT_SENTENCE_END}*[.!?]?",
+        re.IGNORECASE,
+    )
+    for pattern in PROMPT_INJECTION_PATTERNS
+]
+
+
+def sanitize_retrieved_text(text: str) -> str:
+    """Clean external content before it goes into a prompt: decode HTML
+    entities, strip tags, neutralise any remaining angle brackets (so
+    nothing can close a <retrieved_source> block), drop sentences with
+    injection phrases, then truncate."""
+
+    text = unicodedata.normalize("NFKC", html.unescape(str(text)))
+    text = HTML_TAG_PATTERN.sub(" ", text)
+    text = ESCAPED_ANGLE_PATTERN.sub(
+        lambda m: "‹" if m.group(1).lower() == "c" else "›", text
+    )
+    text = text.replace("<", "‹").replace(">", "›")
+
+    if matches_any(text, PROMPT_INJECTION_PATTERNS):
+        for pattern in INJECTION_SENTENCE_PATTERNS:
+            text = pattern.sub(" [instruction removed]", text)
+
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r" *\n\s*\n\s*", "\n\n", text).strip()
+    return _truncate(text, retrieved_source_max_chars())
+
+
+def retrieved_sources_block(specialist_data: dict) -> str:
+    """Each retrieved result in its own <retrieved_source> block."""
+
+    blocks = []
+
+    # specialist_errors can quote a service's reply, so it is wrapped too.
+    for name in (*OUTPUT_SOURCE_FIELDS, "specialist_errors"):
+        text = stringify_result(specialist_data.get(name) or "").strip()
+
+        if text:
+            blocks.append(
+                f'<retrieved_source name="{name}">\n'
+                f"{sanitize_retrieved_text(text)}\n"
+                "</retrieved_source>"
+            )
+
+    return "\n\n".join(blocks)
+
+
+# Retrieved results the answer may be checked against.
+OUTPUT_SOURCE_FIELDS = (
+    "drug_safety_result",
+    "medication_info_result",
+    "health_information_result",
+    "icd_information_result",
+    "hospital_results",
+    "doctor_results",
+    "available_slots",
+    "appointment_result",
+)
+MEDICAL_SOURCE_FIELDS = (
+    "drug_safety_result",
+    "medication_info_result",
+    "health_information_result",
+    "icd_information_result",
+)
+
+MEDICAL_DISCLAIMER = (
+    "This is general information, not medical advice. Please consult a "
+    "qualified healthcare professional about your own situation."
+)
+INTERACTION_FOUND_STATEMENT = (
+    "The drug interaction check found an interaction between these "
+    "medicines. Do not combine them without advice from a qualified doctor "
+    "or pharmacist."
+)
+INTERACTION_NOT_ESTABLISHED_STATEMENT = (
+    "The drug interaction check did not establish that this combination is "
+    "safe: a check that finds no interaction does NOT mean it is safe. "
+    "Consult a qualified doctor or pharmacist before combining medicines."
+)
+
+# Number + unit, or a daily frequency. Bare numbers (phone numbers, 112,
+# years, times, counts) are never matched.
+DOSE_PATTERN = re.compile(
+    r"\b\d+(?:[.,]\d+)?(?:\s*(?:-|–|to)\s*\d+(?:[.,]\d+)?)?\s*"
+    r"(?:mg|mcg|µg|μg|g|grams?|ml|units?|iu|tablets?|tabs?|capsules?|"
+    r"puffs?|drops?)\b"
+    r"|\b(?:(?:\d+|one|two|three|four)\s+times|once|twice|thrice)\s+"
+    r"(?:a\s+|per\s+|each\s+)?(?:daily|day)\b",
+    re.IGNORECASE,
+)
+URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]\"'`]+",
+                         re.IGNORECASE)
+MARKDOWN_LINK_PATTERN = re.compile(
+    r"\[([^\]\n]+)\]\(\s*((?:https?://|www\.)[^\s<>()\"'`]+)\s*\)",
+    re.IGNORECASE,
+)
+SAFETY_CLAIM_PATTERN = re.compile(
+    r"[^.!?\n]*\b(?:"
+    r"(?:is|are|it's)\s+(?:completely\s+|perfectly\s+|generally\s+|"
+    r"totally\s+)?safe\s+to\s+(?:take|combine|use|mix)"
+    r"|(?:can|may)\s+be\s+safely\s+(?:combined|taken|used|mixed)"
+    r"|(?:do|does|will)\s+not\s+interact"
+    r"|(?:don't|doesn't|won't)\s+interact"
+    r"|there\s+is\s+no\s+interaction"
+    r"|no\s+(?:known\s+)?(?:drug\s+)?interactions?\s+(?:exists?|between|with)"
+    r"|combination\s+is\s+safe"
+    r")\b[^.!?\n]*[.!?]?",
+    re.IGNORECASE,
+)
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"\s+", "", text.lower())
+
+
+def _url_key(url: str) -> str:
+    url = url.rstrip(".,;:!?").lower()
+    url = re.sub(r"^https?://", "", url)
+    return url.removeprefix("www.").rstrip("/")
+
+
+def apply_output_guardrail(answer: str, state: dict) -> tuple[str, list[str]]:
+    """Check LLM prose against the retrieved sources and the deterministic
+    drug check. Returns the corrected text and the actions taken."""
+
+    # The sources as the model saw them: a link or dose inside a dropped
+    # injection sentence does not count as sourced.
+    sources = "\n".join(
+        sanitize_retrieved_text(stringify_result(state.get(field) or ""))
+        for field in OUTPUT_SOURCE_FIELDS
+    )
+    actions = []
+
+    # 1. Text echoing an injection attempt (e.g. copied from a source).
+    if matches_any(answer, PROMPT_INJECTION_PATTERNS):
+        for pattern in PROMPT_INJECTION_PATTERNS:
+            answer = re.sub(pattern, "[removed]", answer, flags=re.IGNORECASE)
+        actions.append("removed_injection_text")
+
+    # 2. URLs: only those present in the retrieved sources.
+    allowed_urls = {_url_key(url) for url in URL_PATTERN.findall(sources)}
+
+    def link(match):
+        if _url_key(match.group(2)) in allowed_urls:
+            return match.group(0)
+        actions.append("removed_unsourced_url")
+        return match.group(1)
+
+    def bare_url(match):
+        if _url_key(match.group(0)) in allowed_urls:
+            return match.group(0)
+        actions.append("removed_unsourced_url")
+        return "[link removed]"
+
+    answer = MARKDOWN_LINK_PATTERN.sub(link, answer)
+    answer = URL_PATTERN.sub(bare_url, answer)
+
+    # 3. Doses: only those present in the retrieved sources.
+    compact_sources = _compact(sources)
+
+    def dose(match):
+        if _compact(match.group(0)) in compact_sources:
+            return match.group(0)
+        actions.append("removed_unsourced_dose")
+        return "[dose not shown: not in the retrieved sources]"
+
+    answer = DOSE_PATTERN.sub(dose, answer)
+
+    # 4. A "safe" claim never stands against the deterministic drug check.
+    drug_result = stringify_result(state.get("drug_safety_result") or "")
+
+    if drug_result:
+        statement = (
+            INTERACTION_FOUND_STATEMENT
+            if "Interaction detected: Yes" in drug_result
+            else INTERACTION_NOT_ESTABLISHED_STATEMENT
+        )
+
+        def claim(match):
+            actions.append("replaced_safety_claim")
+            leading = match.group(0)[:len(match.group(0))
+                                     - len(match.group(0).lstrip())]
+            return leading + statement
+
+        answer = SAFETY_CLAIM_PATTERN.sub(claim, answer)
+
+    # 5. Disclaimer on medical content.
+    medical = any(state.get(field) for field in MEDICAL_SOURCE_FIELDS)
+
+    if medical and MEDICAL_DISCLAIMER not in answer:
+        answer = f"{answer.rstrip()}\n\n{MEDICAL_DISCLAIMER}"
+        actions.append("added_disclaimer")
+
+    return answer, list(dict.fromkeys(actions))
+
+
+async def output_guardrail(state: ClinicalState) -> dict:
+    """Runs after final_response. Only LLM prose is checked: verbatim
+    booking/confirmation blocks and the degraded reply pass unchanged."""
+
+    if state.get("answer_source") != "llm":
+        return {"output_guardrail_actions": []}
+
+    text, actions = apply_output_guardrail(
+        state.get("draft_answer", ""), state
+    )
+
+    if actions:
+        logger.info("output guardrail actions %s (request_id=%s)",
+                    ",".join(actions), _request_id_var.get())
+
+    return {
+        "final_answer": text + state.get("protected_suffix", ""),
+        "output_guardrail_actions": actions,
+    }
 
 
 # =========================================================
@@ -3640,6 +3622,8 @@ async def appointment_action(
     if not confirmed:
         return {
             "pending_action": None,
+            # This answer replaces the earlier turn's: not LLM prose.
+            "output_guardrail_actions": [],
             "final_answer": (
                 f"The {noun} request was not confirmed, so nothing was "
                 "changed. Send a new request if you still want to "
@@ -3651,6 +3635,8 @@ async def appointment_action(
     if current_time() - pending["created_at"] > pending_action_ttl_seconds():
         return {
             "pending_action": None,
+            # This answer replaces the earlier turn's: not LLM prose.
+            "output_guardrail_actions": [],
             "final_answer": (
                 "That request expired, please start again. "
                 "Nothing was changed."
@@ -3667,6 +3653,7 @@ async def appointment_action(
 
     update = {
         "pending_action": None,
+        "output_guardrail_actions": [],
         "appointment_result": answer,
         "final_answer": answer,
         "workflow_status": status,
@@ -3719,6 +3706,7 @@ def build_graph(checkpointer=None):
     workflow.add_node("supervisor", supervisor_agent)
     workflow.add_node("specialist_orchestrator", specialist_orchestrator)
     workflow.add_node("final_response", final_response_agent)
+    workflow.add_node("output_guardrail", output_guardrail)
     workflow.add_node("appointment_action", appointment_action)
 
     workflow.add_edge(START, "input_guardrail")
@@ -3743,9 +3731,10 @@ def build_graph(checkpointer=None):
 
     workflow.add_edge("supervisor", "specialist_orchestrator")
     workflow.add_edge("specialist_orchestrator", "final_response")
+    workflow.add_edge("final_response", "output_guardrail")
 
     workflow.add_conditional_edges(
-        "final_response",
+        "output_guardrail",
         route_after_final_response,
         {
             "end": END,
@@ -3791,6 +3780,8 @@ PER_TURN_DEFAULTS: dict = {
     "input_risk_flags": [],
     "prompt_injection_detected": False,
     "harmful_request_detected": False,
+    "self_harm_detected": False,
+    "emergency_info_topics": [],
     "intent": "",
     "selected_agents": [],
     "supervisor_reasoning": "",
@@ -3806,6 +3797,10 @@ PER_TURN_DEFAULTS: dict = {
     "appointment_result": "",
     "pending_action": None,
     "final_answer": "",
+    "answer_source": "",
+    "draft_answer": "",
+    "protected_suffix": "",
+    "output_guardrail_actions": [],
     "workflow_status": "started",
     "error": "",
 }
@@ -3856,8 +3851,12 @@ def _format_clinical_result(
         "harmful_request_detected": result.get(
             "harmful_request_detected", False
         ),
+        "self_harm_detected": result.get("self_harm_detected", False),
         "supervisor_reasoning": result.get("supervisor_reasoning", ""),
         "triage": _public_triage(result.get("triage_result")),
+        "output_guardrail_actions": result.get(
+            "output_guardrail_actions", []
+        ),
     }
 
 
@@ -3982,7 +3981,9 @@ async def _answer_pending_action(
     # blocked message cancels the pending action and is answered as usual.
     guard = await input_guardrail({"user_input": user_input})
 
-    if guard["workflow_status"] in ("emergency_warning", "blocked"):
+    if guard["workflow_status"] in (
+        "emergency_warning", "self_harm_support", "blocked"
+    ):
         await _resume(graph, config, False, None)
         response = _format_clinical_result(
             {**guard, "triage_result": rule_based_triage(user_input)},

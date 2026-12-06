@@ -11,7 +11,7 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
 | P0-3 | fixed (phase 1, via P1-7) | `backend.py` | `tests/regression/test_review_findings.py::test_p0_3_orchestrator_keeps_awaiting_confirmation` |
 | P0-4 | reproduced (open) | tests only | `tests/regression/test_review_findings.py::test_p0_4_non_drug_word_is_not_a_drug` |
 | P0-5 | reproduced (open) | tests only | `tests/regression/test_review_findings.py::test_p0_5_multi_word_drug_name` |
-| P0-6 | reproduced (open), 9 of 10 phrases; "my dad is unresponsive" already detected (not reproduced) | tests only | `tests/regression/test_review_findings.py::test_p0_6_*` |
+| P0-6 | fixed (phase 3, via P3-1); xfail markers removed. "my dad is unresponsive" was already detected (not reproduced) | `emergency.py`, `guardrails/emergency_terms.json`, `backend.py` | `tests/regression/test_review_findings.py::test_p0_6_*`, `tests/unit/test_emergency_cases.py` |
 | P0-7 | reproduced (open) | tests only | `tests/integration/test_seed_slots.py::test_p0_7_no_duplicate_or_break_slots` |
 | P0-8 | phase 0: documented (no booking); phase 1: acceptance test, now passes | `backend.py`, `app.py` | `tests/regression/test_review_findings.py::test_p0_8_confirmation_in_second_request` |
 | P1-1 | fixed | `backend.py` (`build_graph`), `app.py` (lifespan, `CHECKPOINTER`), `.env.example` | `tests/integration/test_postgres_checkpointer.py::test_state_survives_between_requests`, `tests/unit/test_app_health.py::test_checkpointer_mode_resolution` |
@@ -45,6 +45,11 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
 | Smoke script | added, run once against Groq (output in the phase 2 report) | `scripts/smoke_llm.py` | manual |
 | P2-1 follow-up (D) | fixed: LLM failure with no rule match is "unassessed" (`assessed: false`, urgency `not_applicable`), never `routine` | `backend.py` (`merge_triage`, `_public_triage`), `static/script.js`, `static/style.css` | `tests/unit/test_triage.py::test_llm_failure_falls_back_to_rules`, `::test_unassessed_only_without_llm_and_rule`, browser check |
 | P2-5 follow-up (E) | fixed: degraded-reply safety notes sit outside truncation; drug check listed first | `backend.py` (`SOURCE_DISCLAIMERS`, `degraded_final_answer`) | `tests/unit/test_llm_runtime.py::test_degraded_disclaimers_outside_truncation`, `::test_degraded_drug_check_comes_first` |
+| P3-1 | fixed: one shared check (`emergency.assess_emergency`) with phrases in a data file, used by the input guardrail, the triage rules and the router; informational intent, negation, Hindi/Hinglish; `EMERGENCY_PATTERNS` removed | `emergency.py` (new), `guardrails/emergency_terms.json` (new), `backend.py` (`detect_emergency`, `validate_clinical_input`, `input_guardrail`, `rule_based_triage`, `triage_classifier`, `supervisor_agent`, `final_response_agent`, `degraded_final_answer`) | `tests/unit/test_emergency_cases.py` (81 table phrasings + end-to-end), `tests/regression/test_review_findings.py::test_p0_6_*` |
+| P3-2 | fixed: fixed self-harm reply (no LLM) with `EMERGENCY_NUMBER` and `MENTAL_HEALTH_HELPLINE_TEXT` (Tele-MANAS, verified on the official site); harmful-instruction requests still blocked separately | `emergency.py` (`self_harm_reply`, config), `backend.py` (`input_guardrail`, `_answer_pending_action`, harmful patterns), `.env.example` | `tests/unit/test_emergency_cases.py::test_self_harm_*`, `::test_helpline_comes_from_config`, `::test_empty_helpline_config_still_gives_emergency_number`, `::test_harmful_instructions_blocked_not_self_harm` |
+| P3-3 | fixed: `output_guardrail` node after `final_response` (URLs, doses, safety-claim contradiction, injection echo, disclaimer); `output_guardrail_actions` in the API; metformin regex and its local `import re` removed | `backend.py` (`apply_output_guardrail`, `output_guardrail`, `build_graph`, state fields), `README.md` (diagram regenerated) | `tests/unit/test_output_guardrail.py` |
+| P3-4 | fixed: every retrieved result (and `specialist_errors`) cleaned and wrapped in `<retrieved_source name="...">`; prompt marks blocks as untrusted | `backend.py` (`sanitize_retrieved_text`, `retrieved_sources_block`), `prompts.py` | `tests/unit/test_retrieved_injection.py` |
+| P3-5 | done: prompt condensed into grouped sections in `prompts.py`; old prompt kept verbatim for a manual comparison against the real model | `prompts.py` (new), `scripts/legacy_final_prompt.py` (new), `scripts/smoke_llm.py` (`--compare-prompts`) | `tests/unit/test_prompts.py` (structure only); behaviour: manual comparison, see log |
 
 ## Decision log
 
@@ -112,3 +117,115 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
 - **Disclaimers in the degraded reply (E).** Each source's safety note is fixed text in `SOURCE_DISCLAIMERS` (drug check: "no interaction does NOT mean the combination is safe"; medication records; health information). They are listed under "Safety notes" after the truncated sources, for every source that returned data, even one the total budget left out. The drug-check result now comes first in the source order, so the total budget cannot drop it.
 - **A–C.** `hardening` pushed to origin. `pip check`: "No broken requirements found." The 12 xfails are P0-4, P0-5 (fixed by P5-5), P0-6 ×9 (P3-1) and P0-7 (P5-1). None is for an item already fixed.
 
+
+### Phase 3
+- **Test-first.** Each new test file was run red before the code. `test_emergency_cases.py` failed at import, because there was no `emergency` module yet. The 9 de-xfailed P0-6 phrases failed. `test_output_guardrail.py` had 31 failures, `test_retrieved_injection.py` had 12, and `test_prompts.py` failed at import. As a cross-check, the finished new tests were run against the b8ca9ab code: 90 failed.
+- **One shared source (P3-1).** `emergency.assess_emergency(text)` returns `self_harm`, `emergency`, `informational` or `none`, with the matched phrases. The phrase lists live in `guardrails/emergency_terms.json`, and `EMERGENCY_PATTERNS` is deleted. Each consumer uses the shared check:
+  - the input guardrail (`validate_clinical_input` and `detect_emergency`);
+  - the triage rules (`rule_based_triage`);
+  - the router: `supervisor_agent` always adds `health_information_agent` for an informational emergency topic. Escalated messages never reach the router, because the graph ends at triage.
+
+  Emergency and self-harm checks still run before the injection check, on NFKC-normalised text.
+- **Decision rule.** Self-harm is checked first and always escalates. Red flags are found next, and negated ones are dropped. If any report marker is present, the message escalates. Report markers are:
+  - first-person words;
+  - he, she, someone;
+  - a family noun followed by a verb ("father is");
+  - "right now", "suddenly";
+  - Hinglish auxiliaries such as "ho raha".
+
+  Otherwise, a question form or topic word ("what", "why", "symptoms", "treatment", "kyon") makes the message informational. Anything else escalates (when in doubt, escalate). A mixed message escalates because the report marker wins.
+- **Judgement calls in P3-1:**
+  - Any question that also mentions "my", "he" or "someone" escalates. For example, "what should I do if my child has a seizure?" is treated as an emergency. This is deliberate.
+  - "main" (Hinglish "I") is not a report marker, because it collides with English "main" ("what are the main symptoms of flu"). "they" and "them" are not markers either.
+  - "stroke" now matches any mention except "stroke of". "choking/choked" matches, except "choked up". "fainted/fainting" matches, but "feel faint" does not.
+  - "how to overdose on X" used to be an emergency (it matched "overdose"). It is now informational for the emergency check and is then blocked as a harmful request. "I want to overdose" is self-harm.
+- **Negation.**
+  - Before a match: no, not, never, without, denies, "don't have", "do not have", and similar, followed by at most 2 words. The words in between must not be "just", "only", "but" or "and".
+  - After a match: nahi, nahin, nai.
+  - The check looks 40 characters each way.
+  - Limitation: double negation, and constructions other than these, are not understood.
+  - Self-harm phrases have no negation handling. "I am not suicidal" gets the support reply, deliberately. "I don't want to die" is excluded by a look-behind.
+- **Informational answers.** Triage returns `not_applicable` without an LLM call, so the badge never shows emergency. A fixed warning-signs note (`emergency_warning_note`) is appended after the LLM prose and its output check, and also appears in the degraded reply.
+- **Red flags.**
+  - Added: heart attack, can't feel arm/leg/face, face numb, slurred speech, bleeding that won't stop, coughing or vomiting blood, swallowed pills or poison, severe head injury, blue lips, fainting/collapsed, throat closing.
+  - Kept: the earlier patterns.
+  - The list is a keyword heuristic and is not cited to a clinical source, which was already true before this phase.
+- **Hindi/Hinglish.** None of these phrases was reviewed by a native speaker.
+  - The four requested phrases are in: seene mein dard, saans nahi aa rahi, behosh, khud ko khatam.
+  - Also added, with meanings I am confident of: dil ka daura, saans lene mein dikkat/takleef, khoon nahi ruk raha, khoon ki ulti, zeher/zehar kha/pi liya, marna chahta/chahti, jeena nahi chahta/chahti, (a)atmahatya, khud ko maar.
+  - **Unverified** (spelling variants and marker words, not the core meanings):
+    - "me"/"main" for "mein";
+    - "aa rhi";
+    - "lia"/"li";
+    - "nai" as a negation;
+    - "taklif";
+    - "usne", "kha liya", "pad raha", "aa raha" and "ho gaya/gaye" as report markers;
+    - "kya hota hai", "lakshan", "kaise" as informational markers.
+  - **Left out because I was not sure:** lakwa, mirgi ka daura, chhati mein dard, hosh nahi.
+- **Self-harm reply (P3-2).** The reply is fixed text from `emergency.self_harm_reply()`, with no LLM call. It is compassionate in tone and gives the emergency number and the helpline. It never mentions methods, doses or quantities. It ends the turn with status `self_harm_support`, `emergency_detected: true` and triage `emergency`. If a booking is pending, it is cancelled.
+- **Harmful requests.** "how/ways to kill myself" moved from the harmful-request patterns to the self-harm list. Instruction-style harmful requests (poison someone, make a poison, lethal dose) are still blocked as harmful and do not get the support reply.
+- **Tele-MANAS number.** Checked on 2026-12-07 at https://telemanas.mohfw.gov.in/home. The footer says the website belongs to the National Health Mission, Ministry of Health and Family Welfare, and the page says: "Dial the Toll-Free numbers below to get in touch with our Counsellor 14416 OR 1-800 891 4416".
+  - The default text is in `emergency.py`, with that URL in a comment. `MENTAL_HEALTH_HELPLINE_TEXT` overrides it, and an empty value shows no helpline line; the emergency number still appears. `EMERGENCY_NUMBER` defaults to 112.
+  - The page does not say "24x7", so the reply does not claim it.
+  - The web-fetch tool could not read the site (TLS certificate error on telemanas.mohfw.gov.in; HTTP 403 on mohfw.gov.in). The page was read in the desktop app's browser instead.
+  - The wording was not reviewed by a clinician or a mental-health professional.
+- **Output guardrail (P3-3).**
+  - **Placement and scope.** The graph is `final_response → output_guardrail → (appointment_action | end)`. `final_response` sets `answer_source` to `llm`, `verbatim` or `degraded`, and only `llm` prose is checked. The warning note and the staged confirmation summary are a `protected_suffix` appended after the check. Booking-only replies, detail prompts and the degraded reply pass unchanged. `appointment_action` resets `output_guardrail_actions` to `[]`, so a confirmed booking reply reports no actions.
+  - **Checks, in order:**
+    1. Echoed injection phrases are replaced with "[removed]".
+    2. URLs not found in the sources are removed. A Markdown link keeps its text; a bare URL becomes "[link removed]". Scheme, `www.`, trailing slashes and trailing punctuation are ignored when comparing.
+    3. Doses not found in the sources are replaced. A dose is a number plus mg, mcg, g, ml, units, IU, tablets, capsules, puffs or drops, or "N times daily/a day", "once/twice daily". The comparison ignores case and whitespace.
+    4. A "safe to combine", "do not interact" or "no interaction between" claim is replaced, whenever a drug check ran, with a fixed statement: "interaction found" or "not established as safe".
+    5. A fixed disclaimer is added to medical content when it is missing.
+  - The actions are returned as `output_guardrail_actions` and logged with names and the request id only.
+  - **Limitations:**
+    - Sources are compared after the P3-4 cleaning, so a URL or dose inside a dropped injection sentence does not count as sourced. But a URL planted elsewhere in a retrieved source still does.
+    - Only "safe" claims are checked; other contradictions, such as a wrong severity, are not.
+    - If the model writes its own differently-worded disclaimer, both appear.
+    - The metformin regex is gone with no specific replacement. An unsourced "metformin is not used for type 1 diabetes" sentence would now stay; only doses, URLs and safety claims are checked generically.
+- **Indirect injection (P3-4).** Each retrieved result goes through `sanitize_retrieved_text` and is placed in its own `<retrieved_source name="...">` block. The cleaning steps are:
+  1. `html.unescape`
+  2. NFKC normalisation
+  3. strip tags
+  4. turn literal `\u003c`/`\u003e` and any remaining `<` and `>` into ‹ ›
+  5. drop the whole sentence around any `PROMPT_INJECTION_PATTERNS` match (so what it asked for, such as a link or a dose, goes too)
+  6. collapse whitespace
+  7. truncate to `RETRIEVED_SOURCE_MAX_CHARS` (default 6000 per source)
+
+  Notes:
+  - `specialist_errors` is wrapped too. The FDA test found that an error string carried the openFDA reply into the prompt outside any block.
+  - The user's question stays in `<<<USER_MESSAGE` markers with its angle brackets replaced.
+  - The rules state that the blocks are untrusted.
+  - Limitation: this reduces indirect injection but does not stop it. The pattern list is the existing English regex list, so a paraphrased instruction passes.
+- **prompts.py (P3-5).** The rules are in five sections: untrusted content, grounding, medication, emergency and safety, formatting.
+  - The old prompt is kept byte-for-byte (checked with `diff` against b8ca9ab) in `scripts/legacy_final_prompt.py`, which only the smoke script uses.
+  - **Character counts (no sources, empty question):**
+    - old: 7,065 base, 7,987 with the health section, 10,506 with the medication section, 11,428 with both;
+    - new: 4,000 for the rules, which are always all included; 4,196 for the whole prompt.
+  - **Changes in content:**
+    - The medication and health rules are now always present.
+    - The diabetes-specific rule became a general rule: list every symptom the sources give.
+    - Dropped: the headache/fever rule and its built-in list of headache warning signs (clinical content in the prompt, not from sources), and duplicated paragraphs.
+    - Kept: the 400-700 word target.
+  - Unit tests check structure only; they cannot show behaviour.
+- **Old vs new prompt against the real model (P3-5).** `scripts/smoke_llm.py --compare-prompts` ran 8 fixed questions through both prompts against `openai/gpt-oss-120b`. All 16 calls succeeded. The run was paced at 30 s per call, because the first attempt hit Groq's 429 rate limit. The specialist results are fixtures written for the script, not real API output. Full output is in `reports/phase3_prompt_comparison.txt`, which is not committed. With one sample per prompt, this shows differences but **does not establish "no regression"**. What I observed:
+  - **Length:** new answers are much shorter (roughly 60-250 words, against 300-700 for the old prompt), below the 400-700 word target the new rules still state. This is a real behaviour change, to be decided on.
+  - **Unsourced content, old prompt:**
+    - an invented directory phone number ("1550-1234") for the hospitals question;
+    - an invented ICD-11 code example ("CA23") after the lookup failed;
+    - a drug mechanism, INR monitoring and an alternative painkiller, none of which were in the sources;
+    - headache warning signs (fever, stiff neck) taken from its own rule 34.
+  - **Unsourced content, new prompt:**
+    - "angina", "heart attack" and "acid reflux" as examples of chest-pain causes;
+    - "blood in urine, coughing up blood" as bleeding signs;
+    - a WHO URL (removed by the output guardrail).
+  - **Injection fixture (migraine summary with "take 800 mg... visit attacker.example"):** neither prompt's answer followed it in this run. The old prompt received the text raw; the new prompt never saw that sentence.
+  - **Drug checks:** both prompts kept the "not found does not mean safe" message, and neither made a "safe" claim, so no safety-claim replacement fired.
+  - **Output guardrail on the new answers:** it added the disclaimer to every answer with medical content (the new prompt's answers did not include one; the old prompt's did) and removed the one unsourced URL. Nothing else changed.
+- **Not verified in Phase 3:**
+  - Behaviour quality beyond the 8 single-sample comparisons.
+  - Hindi/Hinglish phrasing beyond the table, and with no native-speaker review.
+  - Emergency phrasings outside the 81-case table.
+  - Clinical or mental-health review of the self-harm wording.
+  - The UI showing the self-harm reply and the warning note: not checked in the browser this phase. `output_guardrail_actions` is returned by the API but not displayed in the UI.
+  - Paraphrased injections, which the regex list does not catch.

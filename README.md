@@ -478,13 +478,15 @@ graph TD;
 	supervisor(supervisor)
 	specialist_orchestrator(specialist_orchestrator)
 	final_response(final_response)
+	output_guardrail(output_guardrail)
 	appointment_action(appointment_action)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> input_guardrail;
-	final_response -. &nbsp;end&nbsp; .-> __end__;
-	final_response -.-> appointment_action;
+	final_response --> output_guardrail;
 	input_guardrail -. &nbsp;end&nbsp; .-> __end__;
 	input_guardrail -. &nbsp;triage&nbsp; .-> triage_classifier;
+	output_guardrail -. &nbsp;end&nbsp; .-> __end__;
+	output_guardrail -.-> appointment_action;
 	specialist_orchestrator --> final_response;
 	supervisor --> specialist_orchestrator;
 	triage_classifier -. &nbsp;end&nbsp; .-> __end__;
@@ -497,11 +499,12 @@ graph TD;
 
 The nodes:
 
-- **input_guardrail:** validates and normalizes the input and runs the emergency, prompt-injection and harmful-request checks. Blocked requests end here.
-- **triage_classifier:** emergency keyword rules run on every message. Emergencies end here with the emergency answer, and no LLM is called. Clear hospital, appointment, drug, ICD and general-information requests get `not_applicable` without an LLM call. Everything else is classified by the LLM. Rules set a floor that the LLM can raise but never lower. If the LLM fails, the rule result is used with `confidence: low`.
-- **supervisor:** an LLM router picks the specialists. Unknown names are dropped, and on failure or empty output it falls back to `keyword_fallback_router`. Booking and cancellation requests always reach `hospital_agent`.
+- **input_guardrail:** validates and normalizes the input and runs the shared emergency and self-harm check (`emergency.py`, phrases in `guardrails/emergency_terms.json`) before the prompt-injection and harmful-request checks. Self-harm language gets a fixed support reply with the emergency number and the configured mental-health helpline; no LLM is called. A question about an emergency topic ("what causes chest pain?") is answered normally with a warning-signs note. Blocked requests end here.
+- **triage_classifier:** the same shared check provides the emergency rules on every message. Emergencies and self-harm end here, and no LLM is called. Questions about an emergency topic and clear hospital, appointment, drug, ICD and general-information requests get `not_applicable` without an LLM call. Everything else is classified by the LLM. Rules set a floor that the LLM can raise but never lower. If the LLM fails, the rule result is used with `confidence: low`.
+- **supervisor:** an LLM router picks the specialists. Unknown names are dropped, and on failure or empty output it falls back to `keyword_fallback_router`. Booking and cancellation requests always reach `hospital_agent`; questions about an emergency topic always include `health_information_agent`.
 - **specialist_orchestrator:** runs the selected specialists concurrently with per-specialist error isolation.
-- **final_response:** writes the answer. Confirmation prompts and booking details are returned verbatim. If the LLM is unavailable, a degraded answer shows the truncated raw sources.
+- **final_response:** writes the answer with the prompt in `prompts.py`. Every retrieved result is cleaned (HTML stripped, angle brackets and injection sentences neutralised, truncated) and wrapped in its own `<retrieved_source>` block, which the prompt marks as untrusted. Confirmation prompts and booking details are returned verbatim. If the LLM is unavailable, a degraded answer shows the truncated raw sources.
+- **output_guardrail:** checks only LLM prose: removes URLs and doses (number plus unit, or a daily frequency) that are not in the retrieved sources, replaces a "safe to combine" claim with the deterministic drug-check result, removes echoed injection text and adds a disclaimer to medical content. The actions are returned as `output_guardrail_actions`. The warning-signs note, the confirmation block and the degraded reply are never modified.
 - **appointment_action:** pauses with `interrupt()` for an explicit confirmation, then books or cancels the staged action.
 
 ---
@@ -537,6 +540,8 @@ Clinical-Triage-Agent-System/
 ├── app.py
 │
 ├── backend.py
+├── emergency.py
+├── prompts.py
 │
 ├── mcp_client.py
 │
@@ -552,6 +557,9 @@ Clinical-Triage-Agent-System/
 │
 ├── data/
 │   └── drug_interactions.json
+│
+├── guardrails/
+│   └── emergency_terms.json
 │
 ├── templates/
 │   └── index.html
@@ -578,6 +586,9 @@ The structure above represents the intended active project layout. The actual re
 |---|---|
 | `app.py` | Creates the FastAPI application and exposes API endpoints |
 | `backend.py` | Contains the main LangGraph workflow, supervisor, specialist agents, and final response handling |
+| `emergency.py` | Shared emergency and self-harm check used by the input guardrail, the triage rules and the router; configured emergency number and helpline text |
+| `guardrails/emergency_terms.json` | Emergency, self-harm, negation and intent phrase lists read by `emergency.py` |
+| `prompts.py` | Final-answer prompt rules, grouped by section |
 | `mcp_client.py` | Manages connections to the configured MCP servers and tool calls |
 | `hospital_db_mcp.py` | Provides hospital, doctor, slot availability, booking, and cancellation tools |
 | `drug_safety_mcp.py` | Provides local drug safety and interaction checking functionality |
