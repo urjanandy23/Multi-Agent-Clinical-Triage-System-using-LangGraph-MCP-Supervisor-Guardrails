@@ -946,6 +946,9 @@ class TriageResult(TypedDict):
     red_flags: list[str]
     rationale: str
     confidence: str
+    # False only when the LLM failed and no rule matched: the urgency is
+    # unknown, so no level (not even "routine") is claimed to the user.
+    assessed: bool
 
 
 class TriageAssessment(BaseModel):
@@ -1036,6 +1039,7 @@ def rule_based_triage(text: str) -> TriageResult | None:
             "Contact emergency services now."
         ),
         "confidence": "low",
+        "assessed": True,
     }
 
 
@@ -1048,6 +1052,7 @@ NOT_APPLICABLE_TRIAGE: TriageResult = {
         "assessed."
     ),
     "confidence": "low",
+    "assessed": True,
 }
 
 FALLBACK_TRIAGE_RATIONALE = (
@@ -1068,11 +1073,14 @@ def merge_triage(
         if rule:
             return rule
 
+        # Unassessed: "not_applicable" keeps the level field valid and
+        # lowest-ranked; assessed=False tells clients the urgency is unknown.
         return {
-            "urgency": "routine",
+            "urgency": "not_applicable",
             "red_flags": [],
             "rationale": _with_disclaimer(FALLBACK_TRIAGE_RATIONALE),
             "confidence": "low",
+            "assessed": False,
         }
 
     rule_flags = rule["red_flags"] if rule else []
@@ -1087,6 +1095,7 @@ def merge_triage(
             ),
             # The LLM's confidence was about a lower level.
             "confidence": "low",
+            "assessed": True,
         }
 
     return {
@@ -1094,6 +1103,7 @@ def merge_triage(
         "red_flags": _dedupe(assessment.red_flags + rule_flags),
         "rationale": _with_disclaimer(assessment.rationale),
         "confidence": assessment.confidence,
+        "assessed": True,
     }
 
 
@@ -3397,16 +3407,38 @@ DEGRADED_MESSAGE = (
 DEGRADED_SOURCE_CHARS = 1500
 DEGRADED_TOTAL_CHARS = 6000
 
+# The deterministic drug check goes first so the budget never drops it.
 DEGRADED_SOURCE_LABELS = [
+    ("drug_safety_result", "Drug interaction check"),
     ("health_information_result", "Health information (MedlinePlus)"),
     ("medication_info_result", "Medication information"),
-    ("drug_safety_result", "Drug interaction check"),
     ("icd_information_result", "ICD-11 information"),
     ("hospital_results", "Hospitals"),
     ("doctor_results", "Doctors"),
     ("available_slots", "Available slots"),
     ("appointment_result", "Appointment"),
 ]
+
+
+# Fixed safety notes, shown outside the truncated source text so that a
+# cut never removes them.
+DEGRADED_SAFETY_HEADING = "### Safety notes"
+SOURCE_DISCLAIMERS = {
+    "drug_safety_result": (
+        "A check that finds no interaction does NOT mean the combination "
+        "is safe: the dataset is a limited demonstration, not a validated "
+        "clinical reference. Consult a qualified doctor or pharmacist "
+        "before combining medications."
+    ),
+    "medication_info_result": (
+        "Missing or incomplete records do NOT mean the medication has no "
+        "warnings or interactions."
+    ),
+    "health_information_result": (
+        "Educational health information, not a diagnosis or a substitute "
+        "for advice from a qualified healthcare professional."
+    ),
+}
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -3442,6 +3474,17 @@ def degraded_final_answer(
 
     if len(parts) == 1:
         parts.append("No information was retrieved for this request.")
+
+    notes = [
+        SOURCE_DISCLAIMERS[key]
+        for key, _ in DEGRADED_SOURCE_LABELS
+        if key in SOURCE_DISCLAIMERS and specialist_data.get(key)
+    ]
+
+    if notes:
+        parts.append(
+            DEGRADED_SAFETY_HEADING + "\n" + "\n".join(f"- {n}" for n in notes)
+        )
 
     parts.append(
         f"(Request ID: {state.get('request_id') or _request_id_var.get()})"
@@ -3819,14 +3862,17 @@ def _format_clinical_result(
 
 
 def _public_triage(triage) -> dict | None:
-    """API view of triage_result: exactly the four documented fields."""
+    """API view of triage_result: the documented fields only."""
 
     if not isinstance(triage, dict):
         return None
 
     return {
-        key: triage.get(key)
-        for key in ("urgency", "red_flags", "rationale", "confidence")
+        **{
+            key: triage.get(key)
+            for key in ("urgency", "red_flags", "rationale", "confidence")
+        },
+        "assessed": triage.get("assessed", True),
     }
 
 

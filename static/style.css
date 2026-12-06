@@ -640,6 +640,7 @@ footer {
 .triage-badge.level-routine { color: #1e3a8a; background: #dbeafe; }
 .triage-badge.level-self_care { color: #14532d; background: #dcfce7; }
 .triage-badge.level-not_applicable { color: #334155; background: #e2e8f0; }
+.triage-badge.level-unassessed { color: #713f12; background: #fef9c3; border-style: dashed; }
 
 .triage-action {
   margin: 12px 0 0;

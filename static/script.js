@@ -182,6 +182,11 @@ const TRIAGE_LEVELS = {
   not_applicable: { label: "Not applicable", action: "" }
 };
 
+const TRIAGE_UNASSESSED = {
+  label: "Not assessed",
+  action: "Could not assess. If you are worried or symptoms worsen, seek care."
+};
+
 function showTriage(triage) {
   const panel = document.getElementById("triagePanel");
   const badge = document.getElementById("triageBadge");
@@ -189,14 +194,17 @@ function showTriage(triage) {
   const details = document.getElementById("triageDetails");
   if (!panel || !badge || !action || !details) return;
 
-  const level = triage && TRIAGE_LEVELS[triage.urgency];
+  // assessed === false: the LLM failed and no rule matched, so no level
+  // is claimed at all.
+  const unassessed = Boolean(triage) && triage.assessed === false;
+  const level = unassessed ? TRIAGE_UNASSESSED : triage && TRIAGE_LEVELS[triage.urgency];
 
   if (!level) {
     panel.classList.add("hidden");
     return;
   }
 
-  badge.className = `triage-badge level-${triage.urgency}`;
+  badge.className = `triage-badge level-${unassessed ? "unassessed" : triage.urgency}`;
   badge.textContent = `Urgency: ${level.label}`;
 
   action.textContent = level.action;

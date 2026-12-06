@@ -149,8 +149,11 @@ async def test_llm_failure_falls_back_to_rules(fake_llm, fake_mcp, failure):
     )
 
     triage = result["triage"]
+    # D: an explicit "unassessed" state, never a "routine" level.
+    assert triage["assessed"] is False
+    assert triage["urgency"] == "not_applicable"
+    assert triage["urgency"] in backend.URGENCY_RANK  # still a valid level
     assert triage["confidence"] == "low"
-    assert triage["urgency"] == "routine"
     assert "automatic assessment was not available" in triage["rationale"]
     assert "SECRET" not in json.dumps(result)
 
@@ -161,6 +164,17 @@ async def test_llm_failure_keeps_rule_emergency():
 
     assert merged["urgency"] == "emergency"
     assert merged["confidence"] == "low"
+    assert merged["assessed"] is True
+
+
+def test_unassessed_only_without_llm_and_rule():
+    unassessed = backend.merge_triage(None, None)
+    assert unassessed["assessed"] is False
+    assert unassessed["urgency"] != "routine"
+
+    llm = backend.TriageAssessment.model_validate(ROUTINE)
+    assert backend.merge_triage(None, llm)["assessed"] is True
+    assert backend.NOT_APPLICABLE_TRIAGE["assessed"] is True
 
 
 def test_oversized_red_flags_are_truncated_not_rejected():
@@ -221,7 +235,7 @@ async def test_api_triage_shape(fake_llm, fake_mcp):
     )
 
     assert set(result["triage"]) == {
-        "urgency", "red_flags", "rationale", "confidence"
+        "urgency", "red_flags", "rationale", "confidence", "assessed"
     }
 
 

@@ -258,3 +258,47 @@ async def test_request_deadline(monkeypatch, fake_mcp):
     assert result["workflow_status"] == "timeout"
     assert result["request_id"] in result["answer"]
     assert "TimeoutError" not in json.dumps(result)
+
+
+# ---------------------------------------------------------
+# E: safety disclaimers survive truncation
+# ---------------------------------------------------------
+
+def test_degraded_disclaimers_outside_truncation():
+    state = {"request_id": "r1"}
+    specialist_data = {
+        # A huge source first would exhaust the total budget.
+        "health_information_result": "h" * 50_000,
+        "medication_info_result": "m" * 50_000,
+        "drug_safety_result": "d" * 50_000,
+    }
+
+    answer = backend.degraded_final_answer(state, specialist_data, "")[
+        "final_answer"
+    ]
+
+    notes = answer.split(backend.DEGRADED_SAFETY_HEADING, 1)[1]
+    for key in specialist_data:
+        assert backend.SOURCE_DISCLAIMERS[key] in notes
+    assert "[truncated]" not in notes
+    assert "NOT mean" in backend.SOURCE_DISCLAIMERS["drug_safety_result"]
+
+
+def test_degraded_drug_check_comes_first():
+    answer = backend.degraded_final_answer(
+        {"request_id": "r1"},
+        {"health_information_result": "h" * 50_000,
+         "drug_safety_result": "DRUG INTERACTION ASSESSMENT"},
+        "",
+    )["final_answer"]
+
+    assert "DRUG INTERACTION ASSESSMENT" in answer
+    assert answer.index("DRUG INTERACTION") < answer.index("hhhh")
+
+
+def test_degraded_no_disclaimer_for_absent_sources():
+    answer = backend.degraded_final_answer(
+        {"request_id": "r1"}, {"hospital_results": "City Care"}, ""
+    )["final_answer"]
+
+    assert backend.SOURCE_DISCLAIMERS["drug_safety_result"] not in answer
