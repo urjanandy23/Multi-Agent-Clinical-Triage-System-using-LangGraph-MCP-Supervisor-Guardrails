@@ -145,6 +145,11 @@ body {
   line-height: 1.5;
 }
 
+#confirmSummary {
+  white-space: pre-line;
+  color: #e2e8f0;
+}
+
 .status-pill {
   display: flex;
   align-items: center;

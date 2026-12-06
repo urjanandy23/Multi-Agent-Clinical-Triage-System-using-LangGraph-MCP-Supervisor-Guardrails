@@ -107,8 +107,9 @@ def search_hospitals(
 def search_doctors(
     specialization: str = "",
     hospital_name: str = "",
+    doctor_name: str = "",
 ) -> str:
-    """Search active doctors by specialization or hospital."""
+    """Search active doctors by specialization, hospital or doctor name."""
 
     query = """
         SELECT
@@ -126,12 +127,14 @@ def search_doctors(
           AND h.is_active = TRUE
           AND (%s = '' OR d.specialization ILIKE %s)
           AND (%s = '' OR h.name ILIKE %s)
+          AND (%s = '' OR d.name ILIKE %s)
         ORDER BY h.name, d.name
         LIMIT 100
     """
 
     specialization_pattern = f"%{specialization.strip()}%"
     hospital_pattern = f"%{hospital_name.strip()}%"
+    doctor_pattern = f"%{doctor_name.strip()}%"
 
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -142,6 +145,8 @@ def search_doctors(
                     specialization_pattern,
                     hospital_name.strip(),
                     hospital_pattern,
+                    doctor_name.strip(),
+                    doctor_pattern,
                 ),
             )
             rows = cur.fetchall()

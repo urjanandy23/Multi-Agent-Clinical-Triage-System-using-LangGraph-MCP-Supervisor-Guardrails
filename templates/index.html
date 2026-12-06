@@ -56,6 +56,12 @@
         </button>
       </div>
 
+      <div class="approval-actions">
+        <button id="newConversationBtn" class="revise-btn" onclick="newConversation()">
+          New conversation
+        </button>
+      </div>
+
       <div class="quick-prompts">
         <button onclick="setPrompt('I have a headache and mild fever. What information should I consider?')">
           Symptoms
@@ -92,11 +98,23 @@
       <div id="agentChips" class="agent-chips"></div>
     </section>
 
+    <section id="confirmSection" class="approval-section hidden" aria-live="polite">
+      <div class="approval-icon" aria-hidden="true">!</div>
+      <div class="approval-content">
+        <h2>Confirmation required</h2>
+        <p id="confirmSummary"></p>
+        <div class="approval-actions">
+          <button class="approve-btn" onclick="confirmPendingAction(true)">Confirm</button>
+          <button class="revise-btn" onclick="confirmPendingAction(false)">Cancel request</button>
+        </div>
+      </div>
+    </section>
+
     <section id="resultSection" class="result-section hidden">
       <div class="result-header">
         <div>
           <h2 id="resultTitle">Clinical Assessment and Information</h2>
-          <p id="threadInfo">Thread ID: -</p>
+          <p id="threadInfo">Conversation ID: -</p>
         </div>
 
         <div class="result-actions">
@@ -123,11 +141,13 @@
 
   <footer>
     Built with FastAPI, LangGraph, Groq, PostgreSQL and Model Context Protocol (MCP)
+    <br>
+    <span id="conversationInfo">Conversation ID: new conversation</span>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-  <script src="/static/script.js?v=2"></script>
+  <script src="/static/script.js?v=3"></script>
 </body>
 </html>
 

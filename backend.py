@@ -1,13 +1,19 @@
 import asyncio
 import json
+import os
 import re
+import time
 import unicodedata
 import uuid
 import html
 
+from datetime import datetime
 from typing import Any, TypedDict
 
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import StateGraph, START, END
+from langgraph.types import Command, interrupt
 from mcp_client import get_clinical_tool, llm
 
 
@@ -48,6 +54,9 @@ class ClinicalState(TypedDict, total=False):
     available_slots: str
     appointment_result: str
 
+    # A booking or cancellation waiting for the user's confirmation on
+    # this thread. Set by hospital_agent, consumed by appointment_action.
+    pending_action: dict | None
 
     final_answer: str
 
@@ -564,6 +573,7 @@ AGENT_KEYWORDS = {
     "hospital_agent": [
         "hospital",
         "doctor",
+        "dr.",
         "physician",
         "cardiologist",
         "dermatologist",
@@ -805,6 +815,281 @@ async def supervisor_agent(state: ClinicalState) -> dict:
 # 5. SPECIALIST AGENTS
 # =========================================================
 
+APPOINTMENT_TIMEZONE_OFFSET = "+05:30"
+
+KNOWN_SPECIALIZATIONS = [
+    "cardiologist",
+    "dermatologist",
+    "general physician",
+    "neurologist",
+    "pediatrician",
+    "orthopedic",
+]
+
+
+def current_time() -> float:
+    """Wall-clock seconds; a separate function so tests can control it."""
+    return time.time()
+
+
+def pending_action_ttl_seconds() -> int:
+    return int(os.getenv("PENDING_ACTION_TTL_SECONDS", "600"))
+
+
+def parse_tool_json(result: str) -> Any:
+    """Parse a JSON tool result; return None if it is not JSON."""
+    try:
+        return json.loads(result)
+    except (TypeError, ValueError):
+        return None
+
+
+def extract_patient_name(text: str) -> str:
+    """Read 'Patient name: X' or a trailing 'for <Capitalised Name>'."""
+
+    match = re.search(
+        r"\bpatient\s*name\s*[:=]\s*([^,;.]+)",
+        text,
+        re.IGNORECASE,
+    )
+
+    if match:
+        return match.group(1).strip()
+
+    match = re.search(
+        r"\bfor\s+(?:patient\s+)?"
+        r"([A-Z][A-Za-z'-]*(?:\s+[A-Z][A-Za-z'-]*){0,4})\s*[.!]?\s*$",
+        text,
+    )
+
+    return match.group(1).strip() if match else ""
+
+
+def extract_doctor_name(text: str) -> str:
+    """Read a doctor's name written as 'Dr. Meera Patel' or 'Doctor Meera'."""
+
+    match = re.search(
+        r"\b(?i:dr\.?|doctor)\s+([A-Z][A-Za-z'-]+(?:\s+[A-Z][A-Za-z'-]+){0,2})",
+        text,
+    )
+
+    return match.group(1).strip() if match else ""
+
+
+def awaiting_confirmation_result(
+    state: ClinicalState,
+    action: str,
+    params: dict,
+    summary: str,
+) -> dict:
+    """Store a validated write action in state; nothing is executed yet."""
+
+    pending = {
+        "action": action,
+        "params": params,
+        "summary": summary,
+        "thread_id": state.get("thread_id", ""),
+        "created_at": current_time(),
+    }
+
+    return {
+        "appointment_result": (
+            "Please confirm the following request:\n\n"
+            + "\n".join(f"- {line}" for line in summary.splitlines())
+            + "\n\n"
+            "Reply 'yes' or 'I confirm' (or use the Confirm button) to "
+            "proceed. Any other reply cancels this request."
+        ),
+        "pending_action": pending,
+        "workflow_status": "awaiting_confirmation",
+        "specialist_errors": [],
+    }
+
+
+def awaiting_details_result(message: str, errors: list | None = None) -> dict:
+    return {
+        "appointment_result": message,
+        "workflow_status": "awaiting_details",
+        "specialist_errors": errors or [],
+    }
+
+
+async def resolve_doctor(text: str) -> tuple[dict | None, str]:
+    """Find exactly one doctor from an ID, a name or a specialization.
+
+    Returns (doctor, message). doctor is None when the message explains
+    why no single doctor could be chosen.
+    """
+
+    id_match = re.search(
+        r"\bdoctor\s*(?:id)?\s*[:#]?\s*(\d+)\b",
+        text,
+        re.IGNORECASE,
+    )
+
+    if id_match:
+        return {"doctor_id": int(id_match.group(1))}, ""
+
+    doctor_name = extract_doctor_name(text)
+    lowered = text.lower()
+    specialization = next(
+        (item for item in KNOWN_SPECIALIZATIONS if item in lowered),
+        "",
+    )
+
+    if not doctor_name and not specialization:
+        return None, ""
+
+    result = await call_mcp_tool(
+        "hospital_db",
+        "search_doctors",
+        {
+            "specialization": "" if doctor_name else specialization,
+            "hospital_name": "",
+            "doctor_name": doctor_name,
+        },
+    )
+
+    doctors = parse_tool_json(result)
+
+    if is_service_error(result) or not isinstance(doctors, list):
+        return None, (
+            "The doctor directory could not be searched right now. "
+            "Please try again later."
+        )
+
+    requested = f"Dr. {doctor_name}" if doctor_name else specialization
+
+    if not doctors:
+        return None, f"No doctor matching '{requested}' was found."
+
+    if len(doctors) > 1:
+        options = "\n".join(
+            f"- {item.get('doctor_name')} ({item.get('department')}, "
+            f"{item.get('hospital')})"
+            for item in doctors
+        )
+        return None, (
+            f"More than one doctor matches '{requested}'. "
+            f"Please say which one you mean:\n{options}"
+        )
+
+    return doctors[0], ""
+
+
+async def prepare_booking(state: ClinicalState, text: str) -> dict:
+    """Validate a booking request and stage it for confirmation."""
+
+    date_match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
+    time_match = re.search(r"\b(\d{1,2}):(\d{2})\b", text)
+    patient_name = extract_patient_name(text)
+
+    doctor, doctor_message = await resolve_doctor(text)
+
+    if doctor_message:
+        return awaiting_details_result(doctor_message)
+
+    if not all([doctor, date_match, time_match, patient_name]):
+        return awaiting_details_result(
+            "To book an appointment, provide the doctor (name or ID), "
+            "date (YYYY-MM-DD), time (HH:MM), and patient name "
+            "using 'Patient name: ...'. "
+            "The booking will require your explicit confirmation."
+        )
+
+    appointment_date = date_match.group(1)
+    appointment_at = (
+        f"{appointment_date}T"
+        f"{int(time_match.group(1)):02d}:"
+        f"{time_match.group(2)}:00{APPOINTMENT_TIMEZONE_OFFSET}"
+    )
+
+    try:
+        requested_slot = datetime.fromisoformat(appointment_at)
+    except ValueError:
+        return awaiting_details_result(
+            "The date or time is not valid. Use YYYY-MM-DD and HH:MM."
+        )
+
+    # Check availability before asking for confirmation.
+    slots_result = await call_mcp_tool(
+        "hospital_db",
+        "find_available_slots",
+        {
+            "doctor_id": doctor["doctor_id"],
+            "appointment_date": appointment_date,
+        },
+    )
+
+    slots_data = parse_tool_json(slots_result)
+
+    if (
+        is_service_error(slots_result)
+        or not isinstance(slots_data, dict)
+    ):
+        return awaiting_details_result(
+            "Appointment availability could not be checked right now, "
+            "so the booking was not started. Please try again later.",
+            ["hospital_agent: availability check failed"],
+        )
+
+    available = slots_data.get("available_slots") or []
+
+    available_times = []
+
+    for slot in available:
+        try:
+            available_times.append(datetime.fromisoformat(slot))
+        except (TypeError, ValueError):
+            continue
+
+    doctor_label = (
+        slots_data.get("doctor_name")
+        or doctor.get("doctor_name")
+        or f"doctor ID {doctor['doctor_id']}"
+    )
+
+    if requested_slot not in available_times:
+        if available_times:
+            listed = ", ".join(
+                slot.strftime("%H:%M") for slot in available_times
+            )
+            message = (
+                f"{requested_slot.strftime('%H:%M')} on {appointment_date} "
+                f"is not available for {doctor_label}. "
+                f"Available times on that date: {listed}."
+            )
+        else:
+            message = (
+                f"{doctor_label} has no available slots on "
+                f"{appointment_date}."
+            )
+
+        return awaiting_details_result(message)
+
+    hospital = slots_data.get("hospital") or doctor.get("hospital") or ""
+
+    summary = (
+        f"Book an appointment with {doctor_label}"
+        + (f" ({hospital})" if hospital else "")
+        + f"\nDate: {appointment_date}"
+        + f"\nTime: {requested_slot.strftime('%H:%M')}"
+        + f"\nPatient: {patient_name}"
+    )
+
+    return awaiting_confirmation_result(
+        state,
+        "book",
+        {
+            "doctor_id": doctor["doctor_id"],
+            "patient_name": patient_name,
+            "appointment_at": appointment_at,
+            "reason": "Appointment booked through Clinical Triage Agent",
+        },
+        summary,
+    )
+
+
 async def hospital_agent(state: ClinicalState) -> dict:
     """Search hospital and doctor records."""
 
@@ -812,23 +1097,13 @@ async def hospital_agent(state: ClinicalState) -> dict:
     lowered = text.lower()
     errors = []
 
-    
+    # Write requests (cancel/book) are only validated and staged here.
+    # They run in appointment_action after an explicit confirmation.
     if "cancel" in lowered:
         appointment_match = re.search(
             r"\bappointment\s*(?:id)?\s*[:#]?\s*(\d+)\b",
             text,
             re.IGNORECASE,
-        )
-
-        confirmation = any(
-            phrase in lowered
-            for phrase in [
-                "i confirm",
-                "confirm cancellation",
-                "yes, cancel",
-                "yes cancel",
-                "please cancel",
-            ]
         )
 
         if not appointment_match:
@@ -843,33 +1118,13 @@ async def hospital_agent(state: ClinicalState) -> dict:
 
         appointment_id = int(appointment_match.group(1))
 
-        if not confirmation:
-            result = (
-                f"Please confirm cancellation of appointment "
-                f"ID {appointment_id}. Reply 'I confirm' to proceed."
-            )
-            return {
-                "appointment_result": result,
-                "workflow_status": "awaiting_confirmation",
-                "specialist_errors": errors,
-            }
-
-        result = await call_mcp_tool(
-            "hospital_db",
-            "cancel_appointment",
+        return awaiting_confirmation_result(
+            state,
+            "cancel",
             {"appointment_id": appointment_id},
+            f"Cancel appointment ID {appointment_id}.",
         )
 
-        if is_service_error(result):
-            errors.append("hospital_agent: " + result)
-
-        return {
-            "appointment_result": result,
-            "workflow_status": "appointment_cancellation_completed",
-            "specialist_errors": errors,
-        }
-
-    
     # Search available appointment slots.
     if "available slot" in lowered or "check slots" in lowered:
         doctor_match = re.search(
@@ -913,100 +1168,7 @@ async def hospital_agent(state: ClinicalState) -> dict:
         word in lowered
         for word in ["book", "reserve", "schedule"]
     ):
-        confirmation = any(
-            phrase in lowered
-            for phrase in [
-                "i confirm",
-                "confirm booking",
-                "yes, book",
-                "yes book",
-                "please book",
-            ]
-        )
-
-        doctor_match = re.search(
-            r"\bdoctor\s*(?:id)?\s*[:#]?\s*(\d+)\b",
-            text,
-            re.IGNORECASE,
-        )
-
-        date_match = re.search(
-            r"\b(\d{4}-\d{2}-\d{2})\b",
-            text,
-        )
-
-        time_match = re.search(
-            r"\b(\d{1,2}):(\d{2})\b",
-            text,
-        )
-
-        patient_match = re.search(
-           r"\bpatient\s*name\s*[:=]\s*([^,;.]+)",
-        text,
-        re.IGNORECASE,
-)
-
-        if not all([
-            doctor_match,
-            date_match,
-            time_match,
-            patient_match,
-        ]):
-            result = (
-                "To book an appointment, provide the doctor ID, "
-                "date (YYYY-MM-DD), time (HH:MM), and patient name "
-                "using 'Patient name: ...'. "
-                "The booking will require your explicit confirmation."
-            )
-
-            return {
-                "appointment_result": result,
-                "workflow_status": "awaiting_details",
-                "specialist_errors": errors,
-            }
-
-        if not confirmation:
-            result = (
-                "Please confirm this appointment before booking:\n"
-                f"Doctor ID: {doctor_match.group(1)}\n"
-                f"Date: {date_match.group(1)}\n"
-                f"Time: {time_match.group(1)}:{time_match.group(2)}\n"
-                f"Patient: {patient_match.group(1).strip()}\n"
-                "Reply 'I confirm' to proceed."
-            )
-
-            return {
-                "appointment_result": result,
-                "workflow_status": "awaiting_confirmation",
-                "specialist_errors": errors,
-            }
-
-        appointment_at = (
-            f"{date_match.group(1)}T"
-            f"{int(time_match.group(1)):02d}:"
-            f"{time_match.group(2)}:00+05:30"
-        )
-
-        result = await call_mcp_tool(
-            "hospital_db",
-            "book_appointment",
-            {
-                "doctor_id": int(doctor_match.group(1)),
-                "patient_name": patient_match.group(1).strip(),
-                "appointment_at": appointment_at,
-                "reason": "Appointment booked through Clinical Triage Agent",
-            },
-        )
-
-        if is_service_error(result):
-            errors.append("hospital_agent: " + result)
-
-        return {
-            "appointment_result": result,
-            "workflow_status": "appointment_booking_completed",
-            "specialist_errors": errors,
-        }
-
+        return await prepare_booking(state, text)
 
 
     if (
@@ -2115,32 +2277,31 @@ async def specialist_orchestrator(state: ClinicalState) -> dict:
 
     combined_updates = {}
     specialist_errors = []
+    specialist_statuses = []
 
     for agent_name, result, errors in results:
+        # Specialists report their status in a structured field; the
+        # orchestrator never inspects user-facing text.
+        status = result.pop("workflow_status", None)
+
+        if status:
+            specialist_statuses.append(status)
+
         combined_updates.update(result)
         specialist_errors.extend(errors)
 
     combined_updates["specialist_errors"] = specialist_errors
 
-    if state.get("workflow_status") == "awaiting_confirmation":
+    if "awaiting_confirmation" in specialist_statuses:
         combined_updates["workflow_status"] = "awaiting_confirmation"
-
-    elif combined_updates.get("appointment_result"):
-        if "awaiting_confirmation" in str(
-            combined_updates["appointment_result"]
-        ).lower():
-            combined_updates["workflow_status"] = "awaiting_confirmation"
-        elif specialist_errors:
-            combined_updates["workflow_status"] = (
-                "specialists_completed_with_errors"
-            )
-        else:
-            combined_updates["workflow_status"] = "specialists_completed"
 
     elif specialist_errors:
         combined_updates["workflow_status"] = (
             "specialists_completed_with_errors"
         )
+
+    elif "awaiting_details" in specialist_statuses:
+        combined_updates["workflow_status"] = "awaiting_details"
 
     else:
         combined_updates["workflow_status"] = "specialists_completed"
@@ -2171,13 +2332,40 @@ async def final_response_agent(state: ClinicalState) -> dict:
             "workflow_status": "blocked",
         }
 
+    # A staged booking/cancellation is shown to the user verbatim, never
+    # paraphrased by the LLM, so the confirmation summary stays exact.
+    pending_summary = ""
+
+    if state.get("pending_action"):
+        pending_summary = state.get("appointment_result", "")
+
+        if state.get("selected_agents") == ["hospital_agent"]:
+            return {
+                "final_answer": pending_summary,
+                "workflow_status": "awaiting_confirmation",
+            }
+
+    # Booking prompts for missing details / unavailable slots are exact
+    # database results; do not let the LLM paraphrase or extend them.
+    if (
+        state.get("workflow_status") == "awaiting_details"
+        and state.get("selected_agents") == ["hospital_agent"]
+        and state.get("appointment_result")
+    ):
+        return {
+            "final_answer": state["appointment_result"],
+            "workflow_status": "awaiting_details",
+        }
+
     specialist_data = {
         "intent": state.get("intent", ""),
         "selected_agents": state.get("selected_agents", []),
         "specialist_errors": state.get("specialist_errors", []),
         "hospital_results": state.get("hospital_results", ""),
         "doctor_results": state.get("doctor_results", ""),
-        "appointment_result": state.get("appointment_result", ""),
+        "appointment_result": (
+            "" if pending_summary else state.get("appointment_result", "")
+        ),
         "available_slots": state.get("available_slots", ""),
         "drug_safety_result": state.get("drug_safety_result", ""),
         "medication_info_result": state.get(
@@ -2541,10 +2729,14 @@ Source accuracy takes priority over producing a complete answer.
                 flags=re.IGNORECASE,
             )
 
+        if pending_summary:
+            answer = f"{answer}\n\n---\n\n{pending_summary}"
+
         current_status = state.get("workflow_status", "")
 
         if current_status in [
             "awaiting_confirmation",
+            "awaiting_details",
             "specialists_completed_with_errors",
         ]:
             final_status = current_status
@@ -2567,6 +2759,135 @@ Source accuracy takes priority over producing a complete answer.
             "error": str(exc),
         }
 
+
+
+# =========================================================
+# 8. CONFIRMED APPOINTMENT ACTIONS (HUMAN-IN-THE-LOOP)
+# =========================================================
+
+AFFIRMATIVE_REPLY_PATTERN = re.compile(
+    r"(?:y|yes|yes please|yes,? i confirm|i confirm|confirm|confirmed|"
+    r"yes,? (?:book|cancel)(?: it)?|confirm (?:booking|cancellation)|"
+    r"go ahead|proceed)"
+)
+
+
+def is_affirmative_reply(text: str) -> bool:
+    """True only for a short, explicit yes/confirm reply."""
+
+    cleaned = normalize_input(text or "").lower().strip(" .!")
+    return bool(AFFIRMATIVE_REPLY_PATTERN.fullmatch(cleaned))
+
+
+def format_action_result(action: str, result: str) -> tuple[str, str]:
+    """Turn a write-tool result into (answer, workflow_status)."""
+
+    noun = "booking" if action == "book" else "cancellation"
+    data = parse_tool_json(result)
+
+    if not isinstance(data, dict) or is_service_error(result):
+        reason = (
+            data.get("error")
+            if isinstance(data, dict) and isinstance(data.get("error"), str)
+            else "the hospital service could not complete the request"
+        )
+        return (
+            f"The {noun} was not completed: {reason}",
+            "appointment_action_failed",
+        )
+
+    lines = [data.get("message", f"The {noun} was completed.")]
+
+    for label, key in [
+        ("Appointment ID", "appointment_id"),
+        ("Doctor ID", "doctor_id"),
+        ("Patient", "patient_name"),
+        ("Date and time", "appointment_at"),
+        ("Status", "status"),
+    ]:
+        if data.get(key) not in (None, ""):
+            lines.append(f"- {label}: {data[key]}")
+
+    status = (
+        "appointment_booking_completed"
+        if action == "book"
+        else "appointment_cancellation_completed"
+    )
+
+    return "\n".join(lines), status
+
+
+async def appointment_action(
+    state: ClinicalState,
+    config: RunnableConfig,
+) -> dict:
+    """Pause for confirmation, then run the staged write action.
+
+    LangGraph re-runs this node from the top when it resumes, so all
+    extraction and validation happens earlier (hospital_agent) and the
+    staged action is read from checkpointed state.
+    """
+
+    pending = state.get("pending_action")
+
+    if not pending:
+        return {}
+
+    decision = interrupt({
+        "action": pending["action"],
+        "summary": pending["summary"],
+        "params": pending["params"],
+    })
+
+    action = pending["action"]
+    noun = "booking" if action == "book" else "cancellation"
+    thread_id = (config.get("configurable") or {}).get("thread_id")
+
+    confirmed = (
+        isinstance(decision, dict)
+        and decision.get("confirmed") is True
+        and pending.get("thread_id") == thread_id
+    )
+
+    if not confirmed:
+        return {
+            "pending_action": None,
+            "final_answer": (
+                f"The {noun} request was not confirmed, so nothing was "
+                "changed. Send a new request if you still want to "
+                "proceed."
+            ),
+            "workflow_status": "appointment_action_cancelled",
+        }
+
+    if current_time() - pending["created_at"] > pending_action_ttl_seconds():
+        return {
+            "pending_action": None,
+            "final_answer": (
+                "That request expired, please start again. "
+                "Nothing was changed."
+            ),
+            "workflow_status": "appointment_action_expired",
+        }
+
+    tool_name = (
+        "book_appointment" if action == "book" else "cancel_appointment"
+    )
+
+    result = await call_mcp_tool("hospital_db", tool_name, pending["params"])
+    answer, status = format_action_result(action, result)
+
+    return {
+        "pending_action": None,
+        "appointment_result": answer,
+        "final_answer": answer,
+        "workflow_status": status,
+        "specialist_errors": (
+            [f"hospital_agent: {tool_name} failed"]
+            if status == "appointment_action_failed"
+            else []
+        ),
+    }
 
 
 # =========================================================
@@ -2594,40 +2915,115 @@ def route_after_guardrail(state: ClinicalState) -> str:
     return "supervisor"
 
 
+def route_after_final_response(state: ClinicalState) -> str:
+    """Send staged write actions to the confirmation node."""
+
+    if state.get("pending_action"):
+        return "appointment_action"
+
+    return "end"
+
+
 # =========================================================
 # 10. BUILD THE CLINICAL GRAPH
 # =========================================================
 
-workflow = StateGraph(ClinicalState)
+def build_graph(checkpointer=None):
+    """Compile the clinical workflow with the given checkpointer."""
 
-workflow.add_node("input_guardrail", input_guardrail)
-workflow.add_node("supervisor", supervisor_agent)
-workflow.add_node("specialist_orchestrator", specialist_orchestrator)
-workflow.add_node("final_response", final_response_agent)
+    workflow = StateGraph(ClinicalState)
 
-workflow.add_edge(START, "input_guardrail")
+    workflow.add_node("input_guardrail", input_guardrail)
+    workflow.add_node("supervisor", supervisor_agent)
+    workflow.add_node("specialist_orchestrator", specialist_orchestrator)
+    workflow.add_node("final_response", final_response_agent)
+    workflow.add_node("appointment_action", appointment_action)
 
-workflow.add_conditional_edges(
-    "input_guardrail",
-    route_after_guardrail,
-    {
-        "end": END,
-        "supervisor": "supervisor",
-    },
-)
+    workflow.add_edge(START, "input_guardrail")
 
-workflow.add_edge("supervisor", "specialist_orchestrator")
-workflow.add_edge("specialist_orchestrator", "final_response")
-workflow.add_edge("final_response", END)
+    workflow.add_conditional_edges(
+        "input_guardrail",
+        route_after_guardrail,
+        {
+            "end": END,
+            "supervisor": "supervisor",
+        },
+    )
 
-clinical_graph = workflow.compile()
+    workflow.add_edge("supervisor", "specialist_orchestrator")
+    workflow.add_edge("specialist_orchestrator", "final_response")
+
+    workflow.add_conditional_edges(
+        "final_response",
+        route_after_final_response,
+        {
+            "end": END,
+            "appointment_action": "appointment_action",
+        },
+    )
+
+    workflow.add_edge("appointment_action", END)
+
+    return workflow.compile(checkpointer=checkpointer)
+
+
+# Default graph: in-memory checkpoints. app.py replaces it at startup
+# with the configured checkpointer (see CHECKPOINTER in .env.example).
+clinical_graph = build_graph(InMemorySaver())
+_active_graph = clinical_graph
+
+
+def set_clinical_graph(graph) -> None:
+    global _active_graph
+    _active_graph = graph
+
+
+def get_clinical_graph():
+    return _active_graph
 
 
 # =========================================================
 # 11. PUBLIC BACKEND FUNCTION
 # =========================================================
 
-def _format_clinical_result(result: dict, thread_id: str) -> dict:
+# Fields produced during one turn. They are reset at the start of every
+# new request so results from an earlier turn on the same thread
+# (restored by the checkpointer) never leak into a new answer.
+PER_TURN_DEFAULTS: dict = {
+    "normalized_input": "",
+    "guardrail_allowed": False,
+    "guardrail_reason": "",
+    "emergency_detected": False,
+    "emergency_reason": "",
+    "input_validation_status": "",
+    "input_risk_flags": [],
+    "prompt_injection_detected": False,
+    "harmful_request_detected": False,
+    "intent": "",
+    "selected_agents": [],
+    "supervisor_reasoning": "",
+    "specialist_errors": [],
+    "triage_result": "",
+    "drug_safety_result": "",
+    "medication_info_result": "",
+    "health_information_result": "",
+    "icd_information_result": "",
+    "hospital_results": "",
+    "doctor_results": "",
+    "available_slots": "",
+    "appointment_result": "",
+    "pending_action": None,
+    "final_answer": "",
+    "workflow_status": "started",
+    "error": "",
+}
+
+
+def _format_clinical_result(
+    result: dict,
+    thread_id: str,
+    pending_interrupt: dict | None = None,
+) -> dict:
     """Format the result returned by the clinical workflow."""
 
     return {
@@ -2636,7 +3032,20 @@ def _format_clinical_result(result: dict, thread_id: str) -> dict:
         "intent": result.get("intent", ""),
         "selected_agents": result.get("selected_agents", []),
         "specialist_errors": result.get("specialist_errors", []),
-        "workflow_status": result.get("workflow_status", ""),
+        "workflow_status": (
+            "awaiting_confirmation"
+            if pending_interrupt
+            else result.get("workflow_status", "")
+        ),
+        "awaiting_confirmation": bool(pending_interrupt),
+        "pending_action": (
+            {
+                "action": pending_interrupt.get("action"),
+                "summary": pending_interrupt.get("summary"),
+            }
+            if pending_interrupt
+            else None
+        ),
         "emergency_detected": result.get("emergency_detected", False),
         "emergency_reason": result.get("emergency_reason", ""),
         "guardrail_reason": result.get("guardrail_reason", ""),
@@ -2654,26 +3063,105 @@ def _format_clinical_result(result: dict, thread_id: str) -> dict:
     }
 
 
+async def _pending_interrupt(graph, config: dict) -> dict | None:
+    """Return the payload of this thread's pending confirmation, if any."""
+
+    snapshot = await graph.aget_state(config)
+
+    for item in snapshot.interrupts or ():
+        if isinstance(item.value, dict) and item.value.get("action"):
+            return item.value
+
+    return None
+
+
+async def _resume_pending_action(
+    graph,
+    config: dict,
+    user_input: str,
+    confirm: bool | None,
+    thread_id: str,
+) -> dict:
+    """Answer a pending confirmation with the user's reply."""
+
+    # The reply still passes the input guardrail: an emergency or a
+    # blocked message cancels the pending action and is answered as usual.
+    guard = await input_guardrail({"user_input": user_input})
+    guard_stopped = guard["workflow_status"] in ("emergency_warning", "blocked")
+
+    if guard_stopped:
+        confirmed = False
+    elif confirm is not None:
+        confirmed = confirm is True
+    else:
+        confirmed = is_affirmative_reply(user_input)
+
+    result = await graph.ainvoke(
+        Command(resume={"confirmed": confirmed}),
+        config,
+    )
+
+    response = _format_clinical_result(
+        result,
+        thread_id,
+        await _pending_interrupt(graph, config),
+    )
+
+    if guard_stopped:
+        response.update(_format_clinical_result(guard, thread_id))
+        response["answer"] = (
+            f"{guard['final_answer']}\n\n"
+            "Your pending appointment request was not confirmed and has "
+            "been cancelled."
+        )
+
+    return response
+
+
 async def run_clinical_agent(
     user_input: str,
     thread_id: str | None = None,
+    confirm: bool | None = None,
 ) -> dict:
-    """Run the clinical workflow and return the final response."""
+    """Run the clinical workflow and return the final response.
+
+    confirm is the UI's explicit answer to a pending confirmation
+    (True = confirm, False = cancel). None means "classify the text".
+    """
 
     thread_id = thread_id or f"clinical_{uuid.uuid4().hex[:12]}"
-
-    initial_state: ClinicalState = {
-        "user_input": user_input,
-        "thread_id": thread_id,
-        "guardrail_allowed": False,
-        "emergency_detected": False,
-        "workflow_status": "started",
-        "specialist_errors": [],
-    }
+    graph = get_clinical_graph()
+    config = {"configurable": {"thread_id": thread_id}}
 
     try:
-        result = await clinical_graph.ainvoke(initial_state)
-        return _format_clinical_result(result, thread_id)
+        if await _pending_interrupt(graph, config):
+            return await _resume_pending_action(
+                graph, config, user_input, confirm, thread_id
+            )
+
+        if confirm is not None or is_affirmative_reply(user_input):
+            return {
+                **_format_clinical_result({}, thread_id),
+                "answer": (
+                    "There is no pending appointment request to confirm "
+                    "in this conversation."
+                ),
+                "workflow_status": "no_pending_action",
+            }
+
+        initial_state: ClinicalState = {
+            **PER_TURN_DEFAULTS,
+            "user_input": user_input,
+            "thread_id": thread_id,
+        }
+
+        result = await graph.ainvoke(initial_state, config)
+
+        return _format_clinical_result(
+            result,
+            thread_id,
+            await _pending_interrupt(graph, config),
+        )
 
     except Exception as exc:
         return {
@@ -2686,4 +3174,3 @@ async def run_clinical_agent(
             "workflow_status": "error",
             "error": f"{type(exc).__name__}: {exc}",
         }
-    

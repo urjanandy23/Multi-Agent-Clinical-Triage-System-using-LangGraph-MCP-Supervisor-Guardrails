@@ -8,7 +8,6 @@ Tests are skipped when TEST_DATABASE_URL is not set.
 
 import asyncio
 import os
-import sys
 
 import psycopg
 import pytest
@@ -52,9 +51,7 @@ def empty_database(test_database_url):
     return test_database_url
 
 
-@pytest.fixture
-def event_loop_policy():
-    # psycopg's async mode cannot run on Windows' default Proactor loop.
-    if sys.platform == "win32":
-        return asyncio.WindowsSelectorEventLoopPolicy()
-    return asyncio.DefaultEventLoopPolicy()
+def pytest_asyncio_loop_factories(config, item):
+    # psycopg's async mode cannot run on Windows' default Proactor loop,
+    # so integration tests always use a selector event loop.
+    return {"selector": asyncio.SelectorEventLoop}

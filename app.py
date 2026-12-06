@@ -1,21 +1,96 @@
-
-
+import asyncio
+import os
+import sys
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 import traceback
 import uuid
 
+import psycopg
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel
 
 import backend
+from mcp_client import MCP_SERVERS, get_clinical_server_tools
 
 
 BASE_DIR = Path(__file__).resolve().parent
 
+HEALTH_DB_TIMEOUT_SECONDS = 3
+HEALTH_MCP_TIMEOUT_SECONDS = 5
+HEALTH_MCP_CACHE_SECONDS = 60
+
+
+def resolve_checkpointer_mode() -> str:
+    """CHECKPOINTER=postgres|memory; default postgres when DATABASE_URL is set."""
+
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    mode = os.getenv("CHECKPOINTER", "").strip().lower()
+
+    if not mode:
+        mode = "postgres" if database_url else "memory"
+
+    if mode not in ("postgres", "memory"):
+        raise ValueError(
+            f"Invalid CHECKPOINTER value '{mode}'. Use 'postgres' or 'memory'."
+        )
+
+    if mode == "postgres" and not database_url:
+        raise ValueError("CHECKPOINTER=postgres requires DATABASE_URL.")
+
+    return mode
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    mode = resolve_checkpointer_mode()
+    pool = None
+
+    if mode == "postgres":
+        # psycopg's async driver cannot use Windows' default Proactor loop.
+        if sys.platform == "win32" and isinstance(
+            asyncio.get_running_loop(), asyncio.ProactorEventLoop
+        ):
+            raise RuntimeError(
+                "CHECKPOINTER=postgres needs a selector event loop on "
+                "Windows. Start uvicorn with "
+                "'--loop asyncio:SelectorEventLoop' (or with --reload), "
+                "or set CHECKPOINTER=memory."
+            )
+
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+        from psycopg.rows import dict_row
+        from psycopg_pool import AsyncConnectionPool
+
+        pool = AsyncConnectionPool(
+            conninfo=os.environ["DATABASE_URL"],
+            open=False,
+            kwargs={
+                "autocommit": True,
+                "prepare_threshold": 0,
+                "row_factory": dict_row,
+            },
+        )
+        await pool.open(wait=True, timeout=10)
+        checkpointer = AsyncPostgresSaver(pool)
+        await checkpointer.setup()
+    else:
+        checkpointer = InMemorySaver()
+
+    backend.set_clinical_graph(backend.build_graph(checkpointer))
+    app.state.checkpointer_type = mode
+
+    try:
+        yield
+    finally:
+        if pool is not None:
+            await pool.close()
 
 
 app = FastAPI(
@@ -24,7 +99,8 @@ app = FastAPI(
         "LangGraph Multi-Agent Clinical Information and Triage System "
         "with Supervisor, Guardrails, Specialist Agents, and MCP"
     ),
-    version="1.0.0",   
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 
@@ -40,6 +116,9 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 class ClinicalRequest(BaseModel):
     message: str
     thread_id: str | None = None
+    # Explicit answer from the UI's Confirm/Cancel buttons for a pending
+    # booking or cancellation on this thread.
+    confirm: bool | None = None
 
 
 
@@ -73,6 +152,7 @@ async def clinical_triage(request_data: ClinicalRequest):
         result = await backend.run_clinical_agent(
             user_input=user_message,
             thread_id=thread_id,
+            confirm=request_data.confirm,
         )
 
         return JSONResponse(
@@ -95,19 +175,109 @@ async def clinical_triage(request_data: ClinicalRequest):
         )
 
 
+# ---------------------------------------------------------
+# Health check
+# ---------------------------------------------------------
+
+def _check_database_sync(database_url: str) -> bool:
+    try:
+        with psycopg.connect(
+            database_url,
+            connect_timeout=HEALTH_DB_TIMEOUT_SECONDS,
+        ) as conn:
+            conn.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
+
+
+async def check_database() -> bool | None:
+    """True/False when DATABASE_URL is set, None when it is not."""
+
+    database_url = os.getenv("DATABASE_URL", "").strip()
+
+    if not database_url:
+        return None
+
+    # Sync driver in a worker thread: works on any event loop.
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_check_database_sync, database_url),
+            timeout=HEALTH_DB_TIMEOUT_SECONDS + 1,
+        )
+    except asyncio.TimeoutError:
+        return False
+
+
+async def _check_mcp_server(server_name: str) -> bool:
+    try:
+        tools = await asyncio.wait_for(
+            get_clinical_server_tools(server_name),
+            timeout=HEALTH_MCP_TIMEOUT_SECONDS,
+        )
+        return bool(tools)
+    except Exception:
+        return False
+
+
+_mcp_health_cache: dict = {"checked_at": 0.0, "servers": {}}
+
+
+async def check_mcp_servers() -> dict[str, bool]:
+    """Start each MCP server and list its tools. Cached briefly because
+    each check launches a subprocess."""
+
+    now = time.monotonic()
+
+    if (
+        _mcp_health_cache["servers"]
+        and now - _mcp_health_cache["checked_at"] < HEALTH_MCP_CACHE_SECONDS
+    ):
+        return _mcp_health_cache["servers"]
+
+    names = list(MCP_SERVERS)
+    results = await asyncio.gather(*[_check_mcp_server(n) for n in names])
+    servers = dict(zip(names, results))
+
+    _mcp_health_cache.update({"checked_at": now, "servers": servers})
+
+    return servers
+
+
 @app.get("/health")
-async def health_check():
-    return {
-        "status": "ok",
-        "message": "Clinical Triage Agent API is running",
-        "features": [
-            "input_safety_checks",
-            "clinical_supervisor",
-            "specialist_agents",
-            "mcp_integrations",
-            "postgresql_checkpointing",
-        ],
-    }
+async def health_check(request: Request):
+    checkpointer = getattr(request.app.state, "checkpointer_type", "unknown")
+
+    database_reachable, mcp_servers = await asyncio.gather(
+        check_database(),
+        check_mcp_servers(),
+    )
+
+    database_required = checkpointer == "postgres"
+
+    if database_required and not database_reachable:
+        status, http_status = "unavailable", 503
+    elif database_reachable is False or not all(mcp_servers.values()):
+        status, http_status = "degraded", 200
+    else:
+        status, http_status = "ok", 200
+
+    return JSONResponse(
+        status_code=http_status,
+        content={
+            "status": status,
+            "checkpointer": checkpointer,
+            "database": {
+                "configured": database_reachable is not None,
+                "reachable": database_reachable,
+                "required": database_required,
+            },
+            "mcp_servers": mcp_servers,
+            "llm_api_key_configured": bool(
+                os.getenv("GROQ_API_KEY", "").strip()
+            ),
+        },
+    )
 
 
 @app.get("/favicon.ico")

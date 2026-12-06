@@ -1,0 +1,370 @@
+"""Phase 1: conversation state and interrupt-based confirmation.
+
+Covers P1-2 (thread_id in graph config), P1-4 (interrupt confirmation),
+P1-5 (availability before confirmation), P1-6 (doctor by name) and
+P1-7 (structured status).
+"""
+
+import json
+from datetime import date, timedelta
+
+import pytest
+
+import backend
+
+
+def next_weekday(weekday: int) -> date:
+    today = date.today()
+    return today + timedelta(days=(weekday - today.weekday()) % 7 or 7)
+
+
+DAY = next_weekday(0).isoformat()
+
+BOOK_REQUEST = (
+    f"Book an appointment with doctor ID 1 on {DAY} at 09:00. "
+    "Patient name: Test Patient"
+)
+
+
+def slots(doctor_id=1, times=("09:00", "09:30"), name="Dr. Aarav Sharma"):
+    return json.dumps({
+        "doctor_id": doctor_id,
+        "doctor_name": name,
+        "hospital": "City Care Hospital",
+        "date": DAY,
+        "available_slots": [f"{DAY}T{t}:00+05:30" for t in times],
+    })
+
+
+BOOKED = json.dumps({
+    "message": "Appointment booked successfully.",
+    "appointment_id": 7,
+    "status": "booked",
+})
+
+CANCELLED = json.dumps({
+    "message": "Appointment cancelled successfully.",
+    "appointment_id": 4,
+    "status": "cancelled",
+})
+
+
+@pytest.fixture
+def booking_services(fake_mcp):
+    fake_mcp.responses["find_available_slots"] = slots()
+    fake_mcp.responses["book_appointment"] = BOOKED
+    fake_mcp.responses["cancel_appointment"] = CANCELLED
+    return fake_mcp
+
+
+async def ask(text, thread_id, confirm=None):
+    return await backend.run_clinical_agent(
+        user_input=text, thread_id=thread_id, confirm=confirm
+    )
+
+
+# ---------------------------------------------------------
+# P1-4: confirmation flow
+# ---------------------------------------------------------
+
+async def test_original_request_never_counts_as_confirmation(booking_services):
+    result = await ask("Please book " + BOOK_REQUEST[5:], "thread_please_1")
+
+    assert result["awaiting_confirmation"] is True
+    assert not booking_services.called("book_appointment")
+
+
+async def test_cancel_confirmed_in_separate_request(booking_services):
+    first = await ask("Please cancel appointment 4", "thread_cancel_1")
+
+    assert first["awaiting_confirmation"] is True
+    assert first["pending_action"]["action"] == "cancel"
+    assert not booking_services.called("cancel_appointment")
+
+    second = await ask("yes", "thread_cancel_1")
+
+    assert booking_services.calls[-1] == (
+        "hospital_db", "cancel_appointment", {"appointment_id": 4}
+    )
+    assert second["workflow_status"] == "appointment_cancellation_completed"
+
+
+async def test_confirmation_on_other_thread_does_nothing(booking_services):
+    await ask(BOOK_REQUEST, "thread_owner_01")
+
+    other = await ask("I confirm", "thread_other_01")
+
+    assert other["workflow_status"] == "no_pending_action"
+    assert not booking_services.called("book_appointment")
+
+    # The original thread is still waiting and can still confirm.
+    owner = await ask("I confirm", "thread_owner_01")
+
+    assert owner["workflow_status"] == "appointment_booking_completed"
+    assert booking_services.called("book_appointment")
+
+
+@pytest.mark.parametrize("reply", [
+    "no",
+    "wait",
+    "what are the symptoms of diabetes?",
+    "yes but change the time to 10:00",
+])
+async def test_non_affirmative_reply_cancels(booking_services, reply):
+    await ask(BOOK_REQUEST, "thread_reply_01")
+
+    result = await ask(reply, "thread_reply_01")
+
+    assert result["workflow_status"] == "appointment_action_cancelled"
+    assert "not confirmed" in result["answer"]
+    assert result["awaiting_confirmation"] is False
+    assert not booking_services.called("book_appointment")
+
+    # The pending action is gone: a later "yes" confirms nothing.
+    later = await ask("yes", "thread_reply_01")
+
+    assert later["workflow_status"] == "no_pending_action"
+    assert not booking_services.called("book_appointment")
+
+
+async def test_ui_buttons_confirm_and_cancel(booking_services):
+    await ask(BOOK_REQUEST, "thread_button_1")
+    cancelled = await ask("Cancel", "thread_button_1", confirm=False)
+
+    assert cancelled["workflow_status"] == "appointment_action_cancelled"
+    assert not booking_services.called("book_appointment")
+
+    await ask(BOOK_REQUEST, "thread_button_2")
+    confirmed = await ask("I confirm", "thread_button_2", confirm=True)
+
+    assert confirmed["workflow_status"] == "appointment_booking_completed"
+    assert booking_services.called("book_appointment")
+
+
+async def test_confirmation_after_ttl_fails_safely(booking_services, monkeypatch):
+    clock = {"now": 1_000_000.0}
+    monkeypatch.setattr(backend, "current_time", lambda: clock["now"])
+    monkeypatch.setenv("PENDING_ACTION_TTL_SECONDS", "600")
+
+    await ask(BOOK_REQUEST, "thread_ttl_0001")
+
+    clock["now"] += 601
+    result = await ask("I confirm", "thread_ttl_0001")
+
+    assert result["workflow_status"] == "appointment_action_expired"
+    assert "expired, please start again" in result["answer"]
+    assert not booking_services.called("book_appointment")
+
+
+async def test_confirmation_within_ttl_succeeds(booking_services, monkeypatch):
+    clock = {"now": 1_000_000.0}
+    monkeypatch.setattr(backend, "current_time", lambda: clock["now"])
+
+    await ask(BOOK_REQUEST, "thread_ttl_0002")
+    clock["now"] += 599
+
+    result = await ask("I confirm", "thread_ttl_0002")
+
+    assert result["workflow_status"] == "appointment_booking_completed"
+
+
+async def test_emergency_reply_cancels_pending_action(booking_services):
+    await ask(BOOK_REQUEST, "thread_emerg_01")
+
+    result = await ask("I cannot breathe", "thread_emerg_01")
+
+    assert result["emergency_detected"] is True
+    assert "112" in result["answer"]
+    assert "cancelled" in result["answer"]
+    assert not booking_services.called("book_appointment")
+
+
+async def test_booking_tool_error_is_reported(booking_services):
+    booking_services.responses["book_appointment"] = json.dumps({
+        "error": "This appointment slot has already been booked."
+    })
+
+    await ask(BOOK_REQUEST, "thread_error_01")
+    result = await ask("yes", "thread_error_01")
+
+    assert result["workflow_status"] == "appointment_action_failed"
+    assert "already been booked" in result["answer"]
+
+
+async def test_read_only_requests_need_no_confirmation(fake_mcp):
+    fake_mcp.responses["search_hospitals"] = json.dumps([
+        {"hospital_id": 1, "name": "City Care Hospital", "city": "Bhopal"}
+    ])
+
+    result = await ask("Find hospitals in Bhopal", "thread_read_0001")
+
+    assert result["awaiting_confirmation"] is False
+    assert result["workflow_status"] == "completed"
+
+
+@pytest.mark.parametrize("reply, expected", [
+    ("yes", True),
+    ("Yes.", True),
+    ("I confirm", True),
+    ("yes, book it", True),
+    ("confirm", True),
+    ("no", False),
+    ("wait", False),
+    ("please book", False),
+    ("yes but later", False),
+    ("", False),
+])
+def test_affirmative_classifier(reply, expected):
+    assert backend.is_affirmative_reply(reply) is expected
+
+
+# ---------------------------------------------------------
+# P1-5: availability is checked before confirmation
+# ---------------------------------------------------------
+
+async def test_unavailable_slot_never_reaches_confirmation(booking_services):
+    booking_services.responses["find_available_slots"] = slots(
+        times=("10:00", "10:30")
+    )
+
+    result = await ask(BOOK_REQUEST, "thread_slot_001")
+
+    assert result["awaiting_confirmation"] is False
+    assert result["pending_action"] is None
+    assert not booking_services.called("book_appointment")
+
+    assert result["workflow_status"] == "awaiting_details"
+    assert "not available" in result["answer"]
+    assert "10:00, 10:30" in result["answer"]
+
+
+async def test_unavailable_slot_answer_is_not_paraphrased(
+    booking_services, fake_llm
+):
+    booking_services.responses["find_available_slots"] = slots(times=())
+
+    result = await ask(BOOK_REQUEST, "thread_slot_002")
+
+    assert "has no available slots" in result["answer"]
+    assert fake_llm.prompts == []
+
+
+# ---------------------------------------------------------
+# P1-6: doctor named instead of a numeric ID
+# ---------------------------------------------------------
+
+MEERA = {
+    "doctor_id": 2,
+    "doctor_name": "Dr. Meera Patel",
+    "specialization": "Cardiologist",
+    "department": "Cardiology",
+    "hospital": "City Care Hospital",
+}
+
+
+async def test_book_doctor_by_name(booking_services):
+    booking_services.responses["search_doctors"] = json.dumps([MEERA])
+    booking_services.responses["find_available_slots"] = slots(
+        doctor_id=2, times=("10:00",), name="Dr. Meera Patel"
+    )
+
+    result = await ask(
+        f"Book Dr. Meera Patel on {DAY} at 10:00 for Test Patient",
+        "thread_name_001",
+    )
+
+    search = [c for c in booking_services.calls if c[1] == "search_doctors"]
+    assert search[0][2]["doctor_name"] == "Meera Patel"
+
+    assert result["awaiting_confirmation"] is True
+    assert "Dr. Meera Patel" in result["pending_action"]["summary"]
+    assert "Test Patient" in result["pending_action"]["summary"]
+
+    await ask("yes", "thread_name_001")
+
+    book = [c for c in booking_services.calls if c[1] == "book_appointment"]
+    assert book[0][2]["doctor_id"] == 2
+    assert book[0][2]["patient_name"] == "Test Patient"
+
+
+async def test_several_matching_doctors_asks_which(booking_services):
+    other = dict(MEERA, doctor_id=5, doctor_name="Dr. Meera Shah",
+                 department="Dermatology")
+    booking_services.responses["search_doctors"] = json.dumps([MEERA, other])
+
+    result = await backend.hospital_agent({
+        "normalized_input": f"Book Dr. Meera on {DAY} at 10:00 for Test Patient",
+    })
+
+    assert result["workflow_status"] == "awaiting_details"
+    assert "Dr. Meera Patel (Cardiology" in result["appointment_result"]
+    assert "Dr. Meera Shah (Dermatology" in result["appointment_result"]
+    assert "pending_action" not in result
+
+
+async def test_unknown_doctor_name(booking_services):
+    booking_services.responses["search_doctors"] = json.dumps([])
+
+    result = await backend.hospital_agent({
+        "normalized_input": f"Book Dr. Nobody on {DAY} at 10:00 for Test Patient",
+    })
+
+    assert result["workflow_status"] == "awaiting_details"
+    assert "No doctor matching" in result["appointment_result"]
+    assert not booking_services.called("find_available_slots")
+
+
+# ---------------------------------------------------------
+# P1-2: thread_id is passed through the graph config
+# ---------------------------------------------------------
+
+async def test_threads_have_separate_state(fake_mcp):
+    fake_mcp.responses["search_hospitals"] = json.dumps([])
+    graph = backend.get_clinical_graph()
+
+    await ask("Find hospitals in Bhopal", "thread_state_A1")
+
+    state_a = await graph.aget_state(
+        {"configurable": {"thread_id": "thread_state_A1"}}
+    )
+    state_b = await graph.aget_state(
+        {"configurable": {"thread_id": "thread_state_B1"}}
+    )
+
+    assert state_a.values["user_input"] == "Find hospitals in Bhopal"
+    assert state_b.values == {}
+
+
+async def test_new_turn_does_not_reuse_previous_results(fake_mcp):
+    fake_mcp.responses["search_hospitals"] = json.dumps([
+        {"hospital_id": 1, "name": "City Care Hospital"}
+    ])
+    fake_mcp.responses["search_health_topics"] = json.dumps({"results": []})
+
+    await ask("Find hospitals in Bhopal", "thread_reset_01")
+    await ask("What are the symptoms of diabetes?", "thread_reset_01")
+
+    state = await backend.get_clinical_graph().aget_state(
+        {"configurable": {"thread_id": "thread_reset_01"}}
+    )
+
+    assert state.values["user_input"] == "What are the symptoms of diabetes?"
+    assert state.values["hospital_results"] == ""
+
+
+# ---------------------------------------------------------
+# P1-7: orchestrator reads structured status, not prose
+# ---------------------------------------------------------
+
+async def test_status_not_derived_from_text(monkeypatch):
+    async def hospital(state):
+        # Prose mentions confirmation, but no structured status is set.
+        return {"appointment_result": "awaiting_confirmation is mentioned"}
+
+    monkeypatch.setitem(backend.SPECIALIST_FUNCTIONS, "hospital_agent", hospital)
+
+    result = await backend.specialist_orchestrator({
+        "selected_agents": ["hospital_agent"],
+    })
+
+    assert result["workflow_status"] == "specialists_completed"

@@ -76,6 +76,13 @@ def fake_services(monkeypatch):
     monkeypatch.setattr(backend, "llm", fake_llm)
     monkeypatch.setattr(backend, "call_mcp_tool", fake_mcp)
 
+    # Each test gets its own in-memory conversation store.
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    monkeypatch.setattr(
+        backend, "_active_graph", backend.build_graph(InMemorySaver())
+    )
+
     return {"llm": fake_llm, "mcp": fake_mcp}
 
 

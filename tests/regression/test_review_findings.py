@@ -39,7 +39,6 @@ def slots_response(doctor_id: int, day: str, times: list[str]) -> str:
 # P0-1: "Please cancel" bypasses confirmation
 # ---------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="P0-1")
 async def test_p0_1_please_cancel_requires_confirmation(fake_mcp):
     fake_mcp.responses["cancel_appointment"] = json.dumps({
         "message": "Appointment cancelled successfully.",
@@ -58,7 +57,6 @@ async def test_p0_1_please_cancel_requires_confirmation(fake_mcp):
 # P0-2: "Please book" books immediately
 # ---------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="P0-2")
 async def test_p0_2_please_book_requires_separate_confirmation(fake_mcp):
     fake_mcp.responses["find_available_slots"] = slots_response(
         1, FUTURE_MONDAY, ["09:00", "09:30"]
@@ -84,7 +82,6 @@ async def test_p0_2_please_book_requires_separate_confirmation(fake_mcp):
 # P0-3: awaiting_confirmation status overwritten
 # ---------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="P0-3")
 async def test_p0_3_orchestrator_keeps_awaiting_confirmation(monkeypatch):
     async def fake_hospital_agent(state):
         return {
@@ -154,30 +151,24 @@ def test_p0_6_emergency_is_flagged(text):
 
 
 # ---------------------------------------------------------
-# P0-8: pending confirmation across two requests (documents behaviour)
+# P0-8: confirmation in a second request on the same thread.
+# Phase 0 recorded that nothing was booked; since Phase 1 (P1-1, P1-2,
+# P1-4) this is the acceptance test: the booking happens only then.
 # ---------------------------------------------------------
 
 async def test_p0_8_confirmation_in_second_request(fake_mcp):
-    """Records the current behaviour: a confirmation sent in a second
-    request on the same thread does not book anything, because the
-    pending booking is not stored anywhere."""
-
     fake_mcp.responses["find_available_slots"] = slots_response(
         1, FUTURE_MONDAY, ["09:00", "09:30"]
     )
-    fake_mcp.responses["search_doctors"] = json.dumps([])
     fake_mcp.responses["book_appointment"] = json.dumps({
         "message": "Appointment booked successfully.",
         "appointment_id": 99,
-    })
-    fake_mcp.responses["search_health_topics"] = json.dumps({
-        "result_count": 0,
-        "results": [],
+        "status": "booked",
     })
 
     thread_id = "p0_8_thread_0001"
 
-    await backend.run_clinical_agent(
+    first = await backend.run_clinical_agent(
         user_input=(
             "Book an appointment with doctor ID 1 on "
             f"{FUTURE_MONDAY} at 09:00. Patient name: Test Patient"
@@ -185,14 +176,21 @@ async def test_p0_8_confirmation_in_second_request(fake_mcp):
         thread_id=thread_id,
     )
 
-    # (The first response's workflow_status is currently overwritten
-    # with "completed" -- that is finding P0-3, tested separately.)
+    assert first["workflow_status"] == "awaiting_confirmation"
+    assert first["awaiting_confirmation"] is True
     assert not fake_mcp.called("book_appointment")
 
-    await backend.run_clinical_agent(
+    second = await backend.run_clinical_agent(
         user_input="I confirm",
         thread_id=thread_id,
     )
 
-    # Current behaviour: nothing is booked.
-    assert not fake_mcp.called("book_appointment")
+    book_calls = [c for c in fake_mcp.calls if c[1] == "book_appointment"]
+    assert len(book_calls) == 1
+    assert book_calls[0][2]["doctor_id"] == 1
+    assert book_calls[0][2]["patient_name"] == "Test Patient"
+    assert book_calls[0][2]["appointment_at"] == (
+        f"{FUTURE_MONDAY}T09:00:00+05:30"
+    )
+    assert second["workflow_status"] == "appointment_booking_completed"
+    assert "booked successfully" in second["answer"]

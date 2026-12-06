@@ -1,6 +1,13 @@
 
 
-let currentThreadId = localStorage.getItem("clinical_thread_id") || null;
+// The conversation id lives for this browser tab only (sessionStorage)
+// and is reused for every message until "New conversation" is clicked.
+const THREAD_STORAGE_KEY = "clinical_thread_id";
+
+// Older versions kept the id in localStorage; drop that copy.
+localStorage.removeItem(THREAD_STORAGE_KEY);
+
+let currentThreadId = sessionStorage.getItem(THREAD_STORAGE_KEY) || null;
 let latestAnswerMarkdown = "";
 
 const AGENT_LABELS = {
@@ -143,7 +150,7 @@ function showResult(answer, threadId, data = {}) {
   }
 
   if (threadInfo) {
-    threadInfo.textContent = `Request ID: ${threadId || "Not available"}`;
+    threadInfo.textContent = `Conversation ID: ${threadId || "Not available"}`;
   }
 
   if (resultTitle) {
@@ -159,32 +166,58 @@ function showResult(answer, threadId, data = {}) {
   }
 }
 
-async function sendMessage() {
-  hideError();
+function updateConversationInfo() {
+  const info = document.getElementById("conversationInfo");
+  if (info) {
+    info.textContent = `Conversation ID: ${currentThreadId || "new conversation"}`;
+  }
+}
 
-  const input = document.getElementById("userInput");
-  const message = input.value.trim();
+function setThreadId(threadId) {
+  currentThreadId = threadId || null;
 
-  if (!message) {
-    showError("Please enter your clinical question first.");
-    return;
+  if (currentThreadId) {
+    sessionStorage.setItem(THREAD_STORAGE_KEY, currentThreadId);
+  } else {
+    sessionStorage.removeItem(THREAD_STORAGE_KEY);
   }
 
+  updateConversationInfo();
+}
+
+function showConfirmation(data) {
+  const section = document.getElementById("confirmSection");
+  const summary = document.getElementById("confirmSummary");
+  if (!section) return;
+
+  if (data.awaiting_confirmation && data.pending_action) {
+    if (summary) summary.textContent = data.pending_action.summary || "";
+    section.classList.remove("hidden");
+  } else {
+    section.classList.add("hidden");
+  }
+}
+
+async function postClinical(message, confirm = null) {
+  hideError();
   setLoading(true);
 
   try {
-    currentThreadId = null;
-    localStorage.removeItem("clinical_thread_id");
+    const body = {
+      message: message,
+      thread_id: currentThreadId
+    };
+
+    if (confirm !== null) {
+      body.confirm = confirm;
+    }
 
     const response = await fetch("/api/clinical", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({
-        message: message,
-        thread_id: currentThreadId
-      })
+      body: JSON.stringify(body)
     });
 
     const data = await response.json();
@@ -193,14 +226,11 @@ async function sendMessage() {
       throw new Error(data.error || "The clinical request could not be processed.");
     }
 
-    currentThreadId = data.thread_id || null;
-
-    if (currentThreadId) {
-      localStorage.setItem("clinical_thread_id", currentThreadId);
-    }
+    setThreadId(data.thread_id);
 
     showWorkflow(data);
     showResult(data.answer, data.thread_id, data);
+    showConfirmation(data);
 
   } catch (error) {
     showError(error.message || "Something went wrong.");
@@ -208,6 +238,41 @@ async function sendMessage() {
     setLoading(false);
   }
 }
+
+async function sendMessage() {
+  const input = document.getElementById("userInput");
+  const message = input.value.trim();
+
+  if (!message) {
+    showError("Please enter your clinical question first.");
+    return;
+  }
+
+  await postClinical(message);
+}
+
+function confirmPendingAction(confirmed) {
+  return postClinical(confirmed ? "I confirm" : "Cancel", confirmed);
+}
+
+function newConversation() {
+  setThreadId(null);
+  latestAnswerMarkdown = "";
+  hideError();
+
+  const input = document.getElementById("userInput");
+  if (input) input.value = "";
+
+  const resultBox = document.getElementById("resultBox");
+  if (resultBox) resultBox.innerHTML = "";
+
+  ["resultSection", "workflowSection", "confirmSection"].forEach((id) => {
+    const element = document.getElementById(id);
+    if (element) element.classList.add("hidden");
+  });
+}
+
+document.addEventListener("DOMContentLoaded", updateConversationInfo);
 
 
 function copyResult() {
