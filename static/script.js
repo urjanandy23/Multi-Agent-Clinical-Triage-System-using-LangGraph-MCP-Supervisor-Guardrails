@@ -185,20 +185,37 @@ function setThreadId(threadId) {
   updateConversationInfo();
 }
 
+// action_id of the confirmation currently shown; sent back with
+// Confirm/Cancel so a click only ever answers that exact request.
+let pendingActionId = null;
+
+function setConfirmButtonsDisabled(disabled) {
+  ["confirmBtn", "cancelBtn"].forEach((id) => {
+    const button = document.getElementById(id);
+    if (button) button.disabled = disabled;
+  });
+}
+
 function showConfirmation(data) {
   const section = document.getElementById("confirmSection");
   const summary = document.getElementById("confirmSummary");
   if (!section) return;
 
-  if (data.awaiting_confirmation && data.pending_action) {
-    if (summary) summary.textContent = data.pending_action.summary || "";
+  const pending = data.awaiting_confirmation ? data.pending_confirmation : null;
+
+  if (pending) {
+    pendingActionId = pending.action_id || null;
+    if (summary) summary.textContent = pending.summary || "";
+    setConfirmButtonsDisabled(false);
     section.classList.remove("hidden");
   } else {
+    pendingActionId = null;
     section.classList.add("hidden");
   }
 }
 
-async function postClinical(message, confirm = null) {
+// Returns true when the request succeeded.
+async function postClinical(message, confirm = null, actionId = null) {
   hideError();
   setLoading(true);
 
@@ -210,6 +227,7 @@ async function postClinical(message, confirm = null) {
 
     if (confirm !== null) {
       body.confirm = confirm;
+      body.action_id = actionId;
     }
 
     const response = await fetch("/api/clinical", {
@@ -231,9 +249,11 @@ async function postClinical(message, confirm = null) {
     showWorkflow(data);
     showResult(data.answer, data.thread_id, data);
     showConfirmation(data);
+    return true;
 
   } catch (error) {
     showError(error.message || "Something went wrong.");
+    return false;
   } finally {
     setLoading(false);
   }
@@ -251,8 +271,17 @@ async function sendMessage() {
   await postClinical(message);
 }
 
-function confirmPendingAction(confirmed) {
-  return postClinical(confirmed ? "I confirm" : "Cancel", confirmed);
+async function confirmPendingAction(confirmed) {
+  // One click only: the buttons stay disabled unless the request fails.
+  setConfirmButtonsDisabled(true);
+
+  const ok = await postClinical(
+    confirmed ? "I confirm" : "Cancel",
+    confirmed,
+    pendingActionId
+  );
+
+  if (!ok) setConfirmButtonsDisabled(false);
 }
 
 function newConversation() {

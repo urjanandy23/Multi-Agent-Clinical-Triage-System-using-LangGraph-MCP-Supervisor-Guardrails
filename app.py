@@ -14,7 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from langgraph.checkpoint.memory import InMemorySaver
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import backend
 from mcp_client import MCP_SERVERS, get_clinical_server_tools
@@ -115,10 +115,16 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 class ClinicalRequest(BaseModel):
     message: str
-    thread_id: str | None = None
+    # Server-generated (uuid4 hex) when absent; client ids are restricted
+    # to a safe charset and length.
+    thread_id: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9_-]{8,64}$"
+    )
     # Explicit answer from the UI's Confirm/Cancel buttons for a pending
-    # booking or cancellation on this thread.
+    # booking or cancellation on this thread, together with the action_id
+    # of the confirmation that was shown.
     confirm: bool | None = None
+    action_id: str | None = Field(default=None, max_length=64)
 
 
 
@@ -145,14 +151,13 @@ async def clinical_triage(request_data: ClinicalRequest):
                 },
             )
 
-        thread_id = request_data.thread_id or (
-            f"clinical_{uuid.uuid4().hex[:12]}"
-        )
+        thread_id = request_data.thread_id or uuid.uuid4().hex
 
         result = await backend.run_clinical_agent(
             user_input=user_message,
             thread_id=thread_id,
             confirm=request_data.confirm,
+            action_id=request_data.action_id,
         )
 
         return JSONResponse(

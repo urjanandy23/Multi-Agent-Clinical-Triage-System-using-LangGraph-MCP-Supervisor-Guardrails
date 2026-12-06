@@ -2,14 +2,11 @@
 
 import json
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
 import psycopg
 import pytest
 
 import hospital_db_mcp
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 pytestmark = pytest.mark.integration
 
@@ -19,24 +16,10 @@ def next_monday() -> date:
     return today + timedelta(days=(0 - today.weekday()) % 7 or 7)
 
 
-def apply_schema_and_seed(database_url, monkeypatch):
-    schema = (PROJECT_ROOT / "database_schema.sql").read_text(encoding="utf-8")
-
-    with psycopg.connect(database_url, autocommit=True) as conn:
-        conn.execute(schema)
-
-    monkeypatch.setenv("DATABASE_URL", database_url)
-    import seed_db
-
-    # seed_db loads .env with override=True at import; point it at the
-    # disposable test database explicitly.
-    monkeypatch.setattr(seed_db, "DATABASE_URL", database_url)
-    seed_db.main()
-
-
 @pytest.mark.xfail(strict=True, reason="P0-7")
-def test_p0_7_no_duplicate_or_break_slots(empty_database, monkeypatch):
-    apply_schema_and_seed(empty_database, monkeypatch)
+def test_p0_7_no_duplicate_or_break_slots(empty_database, monkeypatch,
+                                          seed_database):
+    seed_database(empty_database)
     monkeypatch.setattr(hospital_db_mcp, "DATABASE_URL", empty_database)
 
     with psycopg.connect(empty_database) as conn:

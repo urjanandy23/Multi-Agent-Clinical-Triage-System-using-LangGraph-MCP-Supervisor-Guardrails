@@ -44,9 +44,17 @@ async def test_p0_1_please_cancel_requires_confirmation(fake_mcp):
         "message": "Appointment cancelled successfully.",
         "appointment_id": 4,
     })
+    fake_mcp.responses["get_appointment"] = json.dumps({
+        "appointment_id": 4,
+        "doctor_name": "Dr. Aarav Sharma",
+        "hospital": "City Care Hospital",
+        "appointment_at": f"{FUTURE_MONDAY}T09:00:00+05:30",
+        "status": "booked",
+    })
 
     result = await backend.hospital_agent({
         "normalized_input": "Please cancel appointment 4",
+        "thread_id": "thread_p0_1_cancel",
     })
 
     assert not fake_mcp.called("cancel_appointment")
@@ -72,6 +80,7 @@ async def test_p0_2_please_book_requires_separate_confirmation(fake_mcp):
             "Please book an appointment with doctor ID 1 on "
             f"{FUTURE_MONDAY} at 09:00. Patient name: Test Patient"
         ),
+        "thread_id": "thread_p0_2_book",
     })
 
     assert not fake_mcp.called("book_appointment")

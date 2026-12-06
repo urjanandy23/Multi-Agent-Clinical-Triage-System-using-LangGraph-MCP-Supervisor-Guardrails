@@ -92,8 +92,9 @@ def test_postgres_checkpointer_requires_database_url(monkeypatch):
 def test_api_passes_thread_and_confirm(client_factory, monkeypatch):
     seen = {}
 
-    async def fake_run(user_input, thread_id, confirm):
-        seen.update(user_input=user_input, thread_id=thread_id, confirm=confirm)
+    async def fake_run(user_input, thread_id, confirm, action_id):
+        seen.update(user_input=user_input, thread_id=thread_id, confirm=confirm,
+                    action_id=action_id)
         return {"thread_id": thread_id, "answer": "ok"}
 
     monkeypatch.setattr(app_module.backend, "run_clinical_agent", fake_run)
@@ -101,7 +102,8 @@ def test_api_passes_thread_and_confirm(client_factory, monkeypatch):
     with client_factory() as client:
         response = client.post(
             "/api/clinical",
-            json={"message": "I confirm", "thread_id": "abc_12345", "confirm": True},
+            json={"message": "I confirm", "thread_id": "abc_12345", "confirm": True,
+                  "action_id": "a1b2c3"},
         )
 
     assert response.status_code == 200
@@ -109,4 +111,5 @@ def test_api_passes_thread_and_confirm(client_factory, monkeypatch):
         "user_input": "I confirm",
         "thread_id": "abc_12345",
         "confirm": True,
+        "action_id": "a1b2c3",
     }

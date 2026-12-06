@@ -6,53 +6,17 @@ connection pools) on the same database, as after an application restart.
 
 import json
 import uuid
-from contextlib import asynccontextmanager
 from datetime import date, timedelta
 
-import psycopg
 import pytest
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool
 
 import backend
 
 pytestmark = pytest.mark.integration
 
-CHECKPOINT_TABLES = [
-    "checkpoint_writes",
-    "checkpoint_blobs",
-    "checkpoints",
-    "checkpoint_migrations",
-]
 
-
-@pytest.fixture
-def clean_checkpoints(test_database_url):
-    with psycopg.connect(test_database_url, autocommit=True) as conn:
-        for table in CHECKPOINT_TABLES:
-            conn.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
-    return test_database_url
-
-
-@asynccontextmanager
-async def postgres_graph(database_url):
-    pool = AsyncConnectionPool(
-        conninfo=database_url,
-        open=False,
-        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
-    )
-    await pool.open(wait=True, timeout=10)
-
-    try:
-        saver = AsyncPostgresSaver(pool)
-        await saver.setup()
-        yield backend.build_graph(saver)
-    finally:
-        await pool.close()
-
-
-async def test_state_survives_between_requests(clean_checkpoints, fake_mcp):
+async def test_state_survives_between_requests(clean_checkpoints, fake_mcp,
+                                               postgres_graph):
     day = date.today() + timedelta(days=(0 - date.today().weekday()) % 7 or 7)
     fake_mcp.responses["find_available_slots"] = json.dumps({
         "doctor_id": 1,

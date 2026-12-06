@@ -104,8 +104,8 @@
         <h2>Confirmation required</h2>
         <p id="confirmSummary"></p>
         <div class="approval-actions">
-          <button class="approve-btn" onclick="confirmPendingAction(true)">Confirm</button>
-          <button class="revise-btn" onclick="confirmPendingAction(false)">Cancel request</button>
+          <button id="confirmBtn" class="approve-btn" onclick="confirmPendingAction(true)">Confirm</button>
+          <button id="cancelBtn" class="revise-btn" onclick="confirmPendingAction(false)">Cancel request</button>
         </div>
       </div>
     </section>
@@ -147,7 +147,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-  <script src="/static/script.js?v=3"></script>
+  <script src="/static/script.js?v=4"></script>
 </body>
 </html>
 

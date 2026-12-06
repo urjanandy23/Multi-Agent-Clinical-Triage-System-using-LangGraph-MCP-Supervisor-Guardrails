@@ -488,6 +488,52 @@ def cancel_appointment(appointment_id: int) -> str:
 
 
 # =========================================================
+# Tool 6: Look up one appointment (read-only, no patient data)
+# =========================================================
+
+@mcp.tool()
+def get_appointment(
+    appointment_id: int,
+    timezone_name: str = DEFAULT_TIMEZONE,
+) -> str:
+    """Return doctor, hospital, time and status of one appointment.
+
+    Patient name and contact are deliberately not returned.
+    """
+
+    try:
+        tz = get_timezone(timezone_name)
+    except ValueError as exc:
+        return to_json({"error": str(exc)})
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT a.id, d.name, h.name, a.appointment_at, a.status
+                FROM appointments a
+                JOIN doctors d ON d.id = a.doctor_id
+                JOIN departments dep ON dep.id = d.department_id
+                JOIN hospitals h ON h.id = dep.hospital_id
+                WHERE a.id = %s
+                """,
+                (appointment_id,),
+            )
+            row = cur.fetchone()
+
+    if row is None:
+        return to_json({"error": "Appointment not found."})
+
+    return to_json({
+        "appointment_id": row[0],
+        "doctor_name": row[1],
+        "hospital": row[2],
+        "appointment_at": row[3].astimezone(tz).isoformat(),
+        "status": row[4],
+    })
+
+
+# =========================================================
 # Start the MCP server
 # =========================================================
 

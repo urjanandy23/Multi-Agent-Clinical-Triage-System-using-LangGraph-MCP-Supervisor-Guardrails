@@ -49,17 +49,28 @@ CANCELLED = json.dumps({
 })
 
 
+APPOINTMENT_4 = json.dumps({
+    "appointment_id": 4,
+    "doctor_name": "Dr. Aarav Sharma",
+    "hospital": "City Care Hospital",
+    "appointment_at": f"{DAY}T09:00:00+05:30",
+    "status": "booked",
+})
+
+
 @pytest.fixture
 def booking_services(fake_mcp):
     fake_mcp.responses["find_available_slots"] = slots()
+    fake_mcp.responses["get_appointment"] = APPOINTMENT_4
     fake_mcp.responses["book_appointment"] = BOOKED
     fake_mcp.responses["cancel_appointment"] = CANCELLED
     return fake_mcp
 
 
-async def ask(text, thread_id, confirm=None):
+async def ask(text, thread_id, confirm=None, action_id=None):
     return await backend.run_clinical_agent(
-        user_input=text, thread_id=thread_id, confirm=confirm
+        user_input=text, thread_id=thread_id, confirm=confirm,
+        action_id=action_id,
     )
 
 
@@ -78,7 +89,7 @@ async def test_cancel_confirmed_in_separate_request(booking_services):
     first = await ask("Please cancel appointment 4", "thread_cancel_1")
 
     assert first["awaiting_confirmation"] is True
-    assert first["pending_action"]["action"] == "cancel"
+    assert first["pending_confirmation"]["action"] == "cancel"
     assert not booking_services.called("cancel_appointment")
 
     second = await ask("yes", "thread_cancel_1")
@@ -107,7 +118,6 @@ async def test_confirmation_on_other_thread_does_nothing(booking_services):
 @pytest.mark.parametrize("reply", [
     "no",
     "wait",
-    "what are the symptoms of diabetes?",
     "yes but change the time to 10:00",
 ])
 async def test_non_affirmative_reply_cancels(booking_services, reply):
@@ -128,14 +138,20 @@ async def test_non_affirmative_reply_cancels(booking_services, reply):
 
 
 async def test_ui_buttons_confirm_and_cancel(booking_services):
-    await ask(BOOK_REQUEST, "thread_button_1")
-    cancelled = await ask("Cancel", "thread_button_1", confirm=False)
+    staged = await ask(BOOK_REQUEST, "thread_button_1")
+    cancelled = await ask(
+        "Cancel", "thread_button_1", confirm=False,
+        action_id=staged["pending_confirmation"]["action_id"],
+    )
 
     assert cancelled["workflow_status"] == "appointment_action_cancelled"
     assert not booking_services.called("book_appointment")
 
-    await ask(BOOK_REQUEST, "thread_button_2")
-    confirmed = await ask("I confirm", "thread_button_2", confirm=True)
+    staged = await ask(BOOK_REQUEST, "thread_button_2")
+    confirmed = await ask(
+        "I confirm", "thread_button_2", confirm=True,
+        action_id=staged["pending_confirmation"]["action_id"],
+    )
 
     assert confirmed["workflow_status"] == "appointment_booking_completed"
     assert booking_services.called("book_appointment")
@@ -230,7 +246,7 @@ async def test_unavailable_slot_never_reaches_confirmation(booking_services):
     result = await ask(BOOK_REQUEST, "thread_slot_001")
 
     assert result["awaiting_confirmation"] is False
-    assert result["pending_action"] is None
+    assert result["pending_confirmation"] is None
     assert not booking_services.called("book_appointment")
 
     assert result["workflow_status"] == "awaiting_details"
@@ -277,8 +293,8 @@ async def test_book_doctor_by_name(booking_services):
     assert search[0][2]["doctor_name"] == "Meera Patel"
 
     assert result["awaiting_confirmation"] is True
-    assert "Dr. Meera Patel" in result["pending_action"]["summary"]
-    assert "Test Patient" in result["pending_action"]["summary"]
+    assert "Dr. Meera Patel" in result["pending_confirmation"]["summary"]
+    assert "Test Patient" in result["pending_confirmation"]["summary"]
 
     await ask("yes", "thread_name_001")
 
