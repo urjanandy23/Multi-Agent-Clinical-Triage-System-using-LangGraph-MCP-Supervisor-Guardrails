@@ -322,3 +322,22 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - `test_app_health.py`: `test_rate_limit_returns_429_after_limit`, `test_rate_limit_default_is_20_per_minute`, `test_failed_cancels_are_throttled`, `test_successful_cancel_requests_are_not_counted`.
   - `test_confirmation_flow.py`: `test_audit_booking`, `test_audit_cancel`, `test_audit_failed_cancel`. These check the exact lines, and that `caplog` holds no name or contact during the flows.
   - `test_phase1b_review_fixes.py::test_p1b_10_rejects_bad_thread_id`.
+
+### Item 7: README rewrite
+- The README was rewritten from the code. It covers:
+  - the architecture diagram, nodes, MCP tools, appointment rules and drug checks;
+  - what the project is and is NOT;
+  - one real example conversation (captured in the browser against `hospital_db_test`);
+  - setup and configuration, the API, Privacy, Development, and Known limitations.
+- It makes no claim about other languages, apart from stating that the project is English only.
+- **Claims removed because they were not true:**
+  - "the supervisor routes to Hospital, Health Information or Drug Safety agents": there are five specialists. Medication information is a separate agent from drug interactions, and ICD-11 has its own agent.
+  - "the Drug Safety Agent uses RxNorm and OpenFDA for medication information": that is `medication_information_agent`. `drug_safety_agent` uses the local dataset, and RxNorm only to validate names.
+  - "the Hospital Database MCP server searches departments": no such tool exists.
+  - "hospital search returns available departments": `search_hospitals` returns name, address, city, state and phone only.
+  - "booking requires a doctor ID": a doctor can also be named, or found by specialization. A contact is now also required.
+  - "the booking reply includes the appointment ID" and the "Cancel appointment ID 4" example: the reply now gives a booking reference, and cancelling needs that reference plus the contact.
+  - "the seed data includes demonstration appointment records": `seed_db.py` inserts no appointments.
+  - The `.env` example with `OPENAI_API_KEY`: the app uses `GROQ_API_KEY`.
+  - "Python 3.10 or later": only 3.11 (the Dockerfile's version) is used and tested.
+  - The old architecture and workflow diagrams went from the guardrail straight to the supervisor. They left out the triage, output-guardrail and confirmation (`appointment_action`) nodes.
