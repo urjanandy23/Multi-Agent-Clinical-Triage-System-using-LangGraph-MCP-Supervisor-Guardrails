@@ -253,3 +253,16 @@ async def test_degraded_reply_untouched(fake_llm, fake_mcp, monkeypatch):
     assert result["answer"].startswith(backend.DEGRADED_MESSAGE)
     assert result["output_guardrail_actions"] == []
 
+
+
+def test_medicine_not_in_sources_or_question_is_removed():
+    text, actions = guard(
+        "For a fever, ibuprofen or aspirin may help. Ask about warfarin.",
+        user_input="Can I take something with warfarin?",
+        health_information_result=json.dumps({"results": [{
+            "title": "Fever", "summary": "Take ibuprofen if very high."}]}),
+    )
+
+    assert "ibuprofen" in text and "warfarin" in text
+    assert "aspirin" not in text
+    assert "removed_unsourced_medicine" in actions

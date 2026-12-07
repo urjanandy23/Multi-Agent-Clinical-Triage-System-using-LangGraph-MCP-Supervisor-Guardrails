@@ -660,7 +660,10 @@ def extract_medication_name(text: str) -> str:
         if normalized not in invalid_candidates:
             return normalized
 
-    return ""
+    # A known medicine named anywhere ("Is paracetamol safe ...", "aspirin?").
+    match = known_medicine_pattern().search(normalized)
+
+    return match.group(0) if match else ""
 
 
 # =========================================================
@@ -906,6 +909,15 @@ def known_medicine_names() -> frozenset[str]:
     return frozenset(names)
 
 
+@lru_cache(maxsize=1)
+def known_medicine_pattern() -> re.Pattern:
+    """Any known medicine name as a whole word; longer names first."""
+
+    names = sorted(known_medicine_names(), key=len, reverse=True)
+    return re.compile(rf"\b(?:{'|'.join(map(re.escape, names))})\b",
+                      re.IGNORECASE)
+
+
 def extract_medication_pair(text: str) -> tuple[str, str] | None:
     """Extract two medication names from common interaction questions.
 
@@ -1098,8 +1110,9 @@ class TriageAssessment(BaseModel):
         description="Warning signs mentioned in the message, short phrases.",
     )
     rationale: str = Field(description=(
-        "One or two sentences, non-diagnostic: never name a disease the "
-        "person has."
+        "One sentence restating only the symptoms and duration the person "
+        "reported. Do not say what is safe or can be managed at home, and "
+        "never name a disease the person has."
     ))
     confidence: Literal["low", "medium", "high"]
 
@@ -2438,6 +2451,13 @@ async def medication_information_agent(
                          _request_id_var.get())
         errors.append("openFDA retrieval error")
 
+    def cap_source(start: int) -> None:
+        # One source's lines, capped on their own, so a long FDA label
+        # cannot push the MedlinePlus facts out of the prompt.
+        sections[start:] = [_truncate("\n".join(sections[start:]),
+                                      retrieved_source_max_chars())]
+
+    fda_start = len(sections)
     sections.append("\nUS FDA PRODUCT-LABEL INFORMATION")
 
     if fda_data.get("error"):
@@ -2665,6 +2685,8 @@ async def medication_information_agent(
                 "decisions."
             )
 
+    cap_source(fda_start)
+    medlineplus_start = len(sections)
     sections.append("\nMEDLINEPLUS PATIENT INFORMATION")
 
     if medlineplus_data.get("error"):
@@ -2765,6 +2787,8 @@ async def medication_information_agent(
         for item in overdose:
             sections.append("- " + item)
 
+    cap_source(medlineplus_start)
+
     # --------------------------------------------------
     # 4. Clinical limitations and safety information
     # --------------------------------------------------
@@ -2837,6 +2861,7 @@ async def health_information_agent(state: ClinicalState) -> dict:
         "day", "days", "week", "weeks", "month", "months",
         "side", "effects", "warning", "warnings", "sign", "signs",
         "early", "first", "possible", "usually", "often",
+        "hello", "hi", "help", "diagnose", "diagnosis", "second", "one",
     }
 
     words = re.findall(r"[a-zA-Z][a-zA-Z'-]*", raw_query.lower())
@@ -2863,8 +2888,6 @@ async def health_information_agent(state: ClinicalState) -> dict:
 
         search_queries.append(topic_phrase)
         search_queries.extend(topics)
-    else:
-        search_queries.append(raw_query[:200])
 
     search_queries = list(dict.fromkeys(search_queries))[:3]
 
@@ -2929,11 +2952,8 @@ async def health_information_agent(state: ClinicalState) -> dict:
                 if url in seen_urls:
                     continue
 
-                title = html.unescape(re.sub(
-                    r"<[^>]*>",
-                    " ",
-                    str(article.get("title", "")),
-                ))
+                raw_title = str(article.get("title", ""))
+                title = html.unescape(re.sub(r"<[^>]*>", " ", raw_title))
                 title = " ".join(title.split())
 
                 if not title:
@@ -2946,15 +2966,13 @@ async def health_information_agent(state: ClinicalState) -> dict:
                 ))
                 summary = " ".join(summary.split())
 
-                # Check that the article mentions a requested topic.
-                searchable_text = f"{title} {summary}".lower()
-
-                if topics and not any(
-                    re.search(
-                        rf"\b{re.escape(topic)}\b",
-                        searchable_text,
-                    )
-                    for topic in topics
+                # The title must share a word with the query, or carry
+                # MedlinePlus's match highlight (a synonym: "hypertension"
+                # -> "High Blood Pressure"). A word in the summary alone
+                # lets in unrelated pages (Flu Shot for "headache fever").
+                if 'class="qt' not in raw_title and not any(
+                    re.search(rf"\b{re.escape(word)}\b", title.lower())
+                    for word in query.split()
                 ):
                     continue
 
@@ -2963,7 +2981,7 @@ async def health_information_agent(state: ClinicalState) -> dict:
                 relevant_results.append({
                     "title": title,
                     "url": url,
-                    "summary": summary[:5000],
+                    "summary": summary,
                     "source": "MedlinePlus.gov",
                     "search_topic": query,
                 })
@@ -2980,6 +2998,13 @@ async def health_information_agent(state: ClinicalState) -> dict:
             logger.exception("MedlinePlus search failed (request_id=%s)",
                              _request_id_var.get())
             errors.append(f"MedlinePlus search for '{query}' failed")
+
+    # The articles share the per-source cap equally.
+    for item in relevant_results:
+        item["summary"] = _truncate(
+            item["summary"],
+            retrieved_source_max_chars() // len(relevant_results),
+        )
 
     if relevant_results:
         status = "results_found"
@@ -3205,6 +3230,26 @@ async def final_response_agent(state: ClinicalState) -> dict:
             "workflow_status": "awaiting_details",
         }
 
+    # Nothing relevant on MedlinePlus: ask for the topic instead of letting
+    # the LLM answer from unrelated pages.
+    health = parse_tool_json(state.get("health_information_result") or "")
+
+    if (
+        state.get("selected_agents") == ["health_information_agent"]
+        and isinstance(health, dict)
+        and health.get("status") == "no_results"
+    ):
+        answer = NO_MATCHING_HEALTH_TOPIC
+
+        if state.get("emergency_info_topics"):
+            answer += "\n\n" + emergency_warning_note()
+
+        return {
+            "final_answer": answer,
+            "answer_source": "verbatim",
+            "workflow_status": "completed",
+        }
+
     specialist_data = {
         "intent": state.get("intent", ""),
         "selected_agents": state.get("selected_agents", []),
@@ -3291,6 +3336,11 @@ async def final_response_agent(state: ClinicalState) -> dict:
 
         return degraded_final_answer(state, specialist_data, pending_summary)
 
+
+NO_MATCHING_HEALTH_TOPIC = (
+    "No matching health information was found for your question. "
+    "Please name the symptom or health topic you want to know about."
+)
 
 # Shown when the final LLM call fails: sources without LLM prose.
 DEGRADED_MESSAGE = (
@@ -3428,8 +3478,8 @@ INJECTION_SENTENCE_PATTERNS = [
 def sanitize_retrieved_text(text: str) -> str:
     """Clean external content before it goes into a prompt: decode HTML
     entities, strip tags, neutralise any remaining angle brackets (so
-    nothing can close a <retrieved_source> block), drop sentences with
-    injection phrases, then truncate."""
+    nothing can close a <retrieved_source> block) and drop sentences with
+    injection phrases."""
 
     text = unicodedata.normalize("NFKC", html.unescape(str(text)))
     text = HTML_TAG_PATTERN.sub(" ", text)
@@ -3443,8 +3493,7 @@ def sanitize_retrieved_text(text: str) -> str:
             text = pattern.sub(" [instruction removed]", text)
 
     text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r" *\n\s*\n\s*", "\n\n", text).strip()
-    return _truncate(text, retrieved_source_max_chars())
+    return re.sub(r" *\n\s*\n\s*", "\n\n", text).strip()
 
 
 def retrieved_sources_block(specialist_data: dict) -> str:
@@ -3457,9 +3506,16 @@ def retrieved_sources_block(specialist_data: dict) -> str:
         text = stringify_result(specialist_data.get(name) or "").strip()
 
         if text:
+            text = sanitize_retrieved_text(text)
+
+            # These two hold several sources, each capped by its agent.
+            if name not in ("medication_info_result",
+                            "health_information_result"):
+                text = _truncate(text, retrieved_source_max_chars())
+
             blocks.append(
                 f'<retrieved_source name="{name}">\n'
-                f"{sanitize_retrieved_text(text)}\n"
+                f"{text}\n"
                 "</retrieved_source>"
             )
 
@@ -3586,6 +3642,18 @@ def apply_output_guardrail(answer: str, state: dict) -> tuple[str, list[str]]:
         return "[dose not shown: not in the retrieved sources]"
 
     answer = DOSE_PATTERN.sub(dose, answer)
+
+    # 3b. Known medicine names: only those in the sources or the question.
+    allowed = f"{sources}\n{state.get('user_input') or ''}"
+
+    def medicine(match):
+        if re.search(rf"\b{re.escape(match.group(0))}\b", allowed,
+                     re.IGNORECASE):
+            return match.group(0)
+        actions.append("removed_unsourced_medicine")
+        return "[medicine not shown: not in the retrieved sources]"
+
+    answer = known_medicine_pattern().sub(medicine, answer)
 
     # 4. A "safe" claim never stands against the deterministic drug check.
     drug_result = stringify_result(state.get("drug_safety_result") or "")

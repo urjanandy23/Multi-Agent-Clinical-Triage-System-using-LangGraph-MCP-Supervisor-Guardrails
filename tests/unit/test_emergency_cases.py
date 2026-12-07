@@ -229,7 +229,10 @@ def test_terms_live_in_one_data_file():
 async def test_informational_question_gets_answer_and_warning_note(
     fake_llm, fake_mcp
 ):
-    fake_mcp.responses["search_health_topics"] = json.dumps({"results": []})
+    fake_mcp.responses["search_health_topics"] = json.dumps({"results": [{
+        "title": "Chest Pain", "url": "https://medlineplus.gov/chestpain.html",
+        "summary": "Chest pain has many causes.",
+    }]})
 
     result = await backend.run_clinical_agent(
         "what causes chest pain?", "thread_info_01"
@@ -243,6 +246,21 @@ async def test_informational_question_gets_answer_and_warning_note(
         backend.emergency_warning_note().strip()
     )
     assert backend.emergency_number() in result["answer"]
+
+
+async def test_no_matching_topic_still_shows_the_warning_note(
+    fake_llm, fake_mcp
+):
+    fake_mcp.responses["search_health_topics"] = json.dumps({"results": []})
+
+    result = await backend.run_clinical_agent(
+        "what causes chest pain?", "thread_info_04"
+    )
+
+    assert result["answer"].startswith(backend.NO_MATCHING_HEALTH_TOPIC)
+    assert result["answer"].rstrip().endswith(
+        backend.emergency_warning_note().strip()
+    )
 
 
 async def test_mixed_message_escalates_end_to_end(fake_llm):

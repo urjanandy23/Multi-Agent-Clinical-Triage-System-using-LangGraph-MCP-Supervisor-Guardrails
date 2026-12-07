@@ -529,7 +529,10 @@ def test_p1b_10_rejects_bad_thread_id(monkeypatch, bad_id):
 
 async def test_p1b_10_llm_failure_hides_provider_error(fake_mcp, fake_llm,
                                                        monkeypatch, caplog):
-    fake_mcp.responses["search_health_topics"] = json.dumps({"results": []})
+    fake_mcp.responses["search_health_topics"] = json.dumps({"results": [{
+        "title": "Diabetes", "url": "https://medlineplus.gov/diabetes.html",
+        "summary": "Diabetes overview.",
+    }]})
 
     async def failing(prompt):
         raise RuntimeError(

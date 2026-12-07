@@ -53,3 +53,10 @@ def test_no_word_target_and_no_unsourced_examples():
     assert "words" not in prompts.FINAL_RULES
     assert ("Do not give examples, conditions or links that are not in the "
             "retrieved sources.") in prompts.FINAL_RULES
+
+
+def test_ask_instead_of_guessing_rule():
+    assert ("ask one short question instead of guessing; never invent dates "
+            "or examples.") in prompts.FINAL_RULES
+    assert ("Do not name medicines, doses, temperatures or thresholds that "
+            "are not in the retrieved sources.") in prompts.FINAL_RULES

@@ -257,3 +257,10 @@ async def test_emergency_reply_while_pending_has_triage(fake_mcp):
     )
 
     assert result["triage"]["urgency"] == "emergency"
+
+
+def test_rationale_restates_only_the_reported_symptoms():
+    description = backend.TriageAssessment.model_fields["rationale"].description
+
+    assert "only the symptoms and duration the person reported" in description
+    assert "safe" in description and "home" in description

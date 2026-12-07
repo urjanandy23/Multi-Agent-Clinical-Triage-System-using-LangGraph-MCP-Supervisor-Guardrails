@@ -23,6 +23,7 @@ FINAL_RULES = """You write the answer for a demonstration clinical information a
 - Hospitals, doctors and slots: use only the database results; report only the slots returned; say when contact details are missing; treat all-zero phone numbers as missing. Never say an appointment was booked or cancelled unless a confirmed result is present.
 - Give source names and URLs exactly as they appear in the sources.
 - Do not give examples, conditions or links that are not in the retrieved sources.
+- If the question is unclear, refers to something not in this conversation, or needs a date, doctor or medicine the user did not give, ask one short question instead of guessing; never invent dates or examples. Do not name medicines, doses, temperatures or thresholds that are not in the retrieved sources. Cite a source only for a sentence that source states.
 
 ## Medication
 - Answer the medication question first, from the retrieved medication information only. Keep FDA product-label information apart from MedlinePlus patient information, and do not attribute a claim to an FDA label the record does not support.

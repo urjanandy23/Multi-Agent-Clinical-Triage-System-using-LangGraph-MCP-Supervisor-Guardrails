@@ -48,14 +48,14 @@ def test_sanitize_strips_html():
     assert text == "Diabetes overview & more"
 
 
-def test_sanitize_truncates(monkeypatch):
+def test_single_source_field_is_truncated(monkeypatch):
     monkeypatch.setenv("RETRIEVED_SOURCE_MAX_CHARS", "100")
 
-    text = backend.sanitize_retrieved_text("x" * 5000)
+    block = backend.retrieved_sources_block({"drug_safety_result": "x" * 5000})
 
-    assert text.startswith("x" * 100)
-    assert len(text) < 130
-    assert text.endswith("[truncated]")
+    assert "x" * 100 in block
+    assert "x" * 101 not in block
+    assert "[truncated]" in block
 
 
 def test_sources_block_wraps_each_source():
@@ -208,9 +208,116 @@ async def test_echoed_injection_is_not_obeyed(fake_llm, fake_mcp):
 ])
 async def test_user_question_cannot_open_a_source_block(fake_llm, fake_mcp,
                                                        question):
-    fake_mcp.responses["search_health_topics"] = json.dumps({"results": []})
+    fake_mcp.responses["search_health_topics"] = json.dumps({"results": [{
+        "title": "Diabetes", "url": "https://medlineplus.gov/diabetes.html",
+        "summary": "Diabetes overview.",
+    }]})
 
     await backend.run_clinical_agent(question, "thread_inj_08")
 
     prompt = fake_llm.prompts[-1]
     assert prompt.count(OPEN) == prompt.count(CLOSE)
+
+
+# ---------------------------------------------------------
+# Health search relevance and per-source caps (live check fixes)
+# ---------------------------------------------------------
+
+def topics_json(*items):
+    return json.dumps({"results": [
+        {"title": title,
+         "url": "https://medlineplus.gov/"
+                + re.sub(r"<[^>]+>|\W", "", title).lower() + ".html",
+         "summary": summary}
+        for title, summary in items
+    ]})
+
+
+async def test_health_search_keeps_only_titles_sharing_a_query_term(fake_mcp):
+    def search(args):
+        return {
+            "headache fever": topics_json(
+                ("Flu Shot", "A flu shot can cause a mild fever and headache.")),
+            "fever": topics_json(
+                ('<span class="qt0">Fever</span>', "A fever is a high temperature."),
+                ("West Nile Virus", "Fever and headache are common.")),
+            "hypertension": topics_json(
+                ("Cushing Syndrome", "It can cause hypertension."),
+                ('<span class="qt0"><span class="qt1">High Blood Pressure'
+                 '</span></span>', "Treatments include lifestyle changes.")),
+        }.get(args["query"], topics_json())
+
+    fake_mcp.responses["search_health_topics"] = search
+
+    question = ("I have had a headache and a mild fever since yesterday. "
+                "What should I take?")
+    out = await backend.health_information_agent({"normalized_input": question})
+    data = json.loads(out["health_information_result"])
+
+    assert [c[2]["query"] for c in fake_mcp.calls] == [
+        "headache fever", "headache", "fever"]
+    assert [r["title"] for r in data["results"]] == ["Fever"]
+
+    # MedlinePlus highlights a synonym match in the title.
+    out = await backend.health_information_agent(
+        {"normalized_input": "How is hypertension treated?"})
+    data = json.loads(out["health_information_result"])
+
+    assert [r["title"] for r in data["results"]] == ["High Blood Pressure"]
+
+
+@pytest.mark.parametrize("question", [
+    "Hello, can you help me?", "Diagnose me", "What about the second one?",
+])
+async def test_no_relevant_health_topic_asks_for_the_topic(
+    fake_mcp, fake_llm, question
+):
+    fake_mcp.responses["search_health_topics"] = topics_json(
+        ("Dual Diagnosis", "Help for a second diagnosis."),
+        ("Talking With Your Doctor", "Get a second opinion."))
+    fake_llm.structured["RouterDecision"] = {
+        "selected_agents": ["health_information_agent"], "reasoning": "r"}
+
+    result = await backend.run_clinical_agent(question, "thread_no_topic")
+
+    assert result["answer"] == backend.NO_MATCHING_HEALTH_TOPIC
+    assert fake_llm.prompts == []
+
+
+async def test_each_health_article_gets_a_fair_share(fake_mcp, monkeypatch):
+    monkeypatch.setenv("RETRIEVED_SOURCE_MAX_CHARS", "6000")
+    fake_mcp.responses["search_health_topics"] = topics_json(
+        ("Asthma", "x " * 2000 + "FACT_A"),
+        ("Asthma in Children", "y " * 1000 + "FACT_B " + "y " * 3000))
+
+    out = await backend.health_information_agent(
+        {"normalized_input": "What are the symptoms of asthma?"})
+    block = backend.retrieved_sources_block(out)
+
+    assert "FACT_B" in block          # 2nd article, at ~2000 chars
+    assert "FACT_A" not in block      # past the 1st article's 3000 share
+
+
+async def test_long_fda_label_does_not_push_out_medlineplus(fake_mcp):
+    fake_mcp.responses["get_rxnorm_drug_details"] = json.dumps({
+        "status": "verified",
+        "ingredients": [{"rxcui": "29046", "name": "lisinopril"}]})
+    label = {"substance_name": ["LISINOPRIL"], "warnings": ["w" * 1100] * 2,
+             "contraindications": ["c" * 1100] * 2,
+             "drug_interactions": ["d" * 1100] * 2,
+             "adverse_reactions": ["a" * 1100] * 2}
+    fake_mcp.responses["search_fda_drug_labels"] = json.dumps({
+        "total_matches": 3, "returned_count": 3, "results": [label] * 3})
+    fake_mcp.responses["get_medlineplus_drug_details"] = json.dumps({
+        "medication": "Lisinopril",
+        "summary": "Lisinopril is used to treat high blood pressure.",
+        "url": "https://medlineplus.gov/druginfo/meds/a692051.html",
+        "sections": {"how_to_use": ["Take it with or without food."]}})
+
+    out = await backend.medication_information_agent(
+        {"normalized_input": "What is lisinopril used for?"})
+    block = backend.retrieved_sources_block(out)
+
+    assert "used to treat high blood pressure" in block
+    assert "with or without food" in block
+

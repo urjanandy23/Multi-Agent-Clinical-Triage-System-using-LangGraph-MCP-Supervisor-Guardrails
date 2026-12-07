@@ -509,3 +509,22 @@ A read-only audit against a 25-point checklist (no change during the audit) foun
   - `.env.example` drops `LANGCHAIN_TRACING` (langsmith also reads `LANGCHAIN_TRACING_V2`);
   - `static/script.js` drops the one-off localStorage cleanup.
 - `.env.example` now lists `RATE_LIMIT_PER_MINUTE`.
+
+### Answer-quality fixes (from the live check)
+- **Health search:**
+  - MedlinePlus is searched with the topic words only. If there are none, no search runs.
+  - An article is kept only if its title shares a word with the query or carries MedlinePlus's match highlight, which covers synonyms ("hypertension" -> "High Blood Pressure").
+  - "Hello", "help", "diagnose", "second" and "one" are treated as conversation words, not topics.
+  - When nothing relevant remains, the fixed reply asks the user to name the symptom or topic, and no LLM call is made. The warning-signs note is kept for emergency topics.
+  - Reproduced: "I have had a headache and a mild fever since yesterday. What should I take?" searched "headache fever", "headache" and "fever". It kept Flu Shot and West Nile Virus because their summaries mention fever.
+- **Source caps:**
+  - The 6000-character cut now applies to each source, not to a whole field.
+  - A medication answer's FDA labels and its MedlinePlus page are capped separately, and MedlinePlus health articles share the cap equally.
+  - Replaying the recorded live outputs, lisinopril's uses, paracetamol's "with or without food" and the high-blood-pressure treatments now reach the prompt.
+  - The medication field can now be about twice as long (about 13,000 characters instead of 6,000).
+  - The 1200-character cut on each FDA field was not changed. The metformin alcohol warning was lost because the labels list "METFORMIN HYDROCHLORIDE", which exact ingredient matching does not accept (README limitation).
+- **Medicine names:** `extract_medication_name` finds a known medicine (from `known_medicine_names()`) anywhere in the question, so "Is paracetamol safe in pregnancy?", "dose of ibuprofen for a child" and "aspirin?" run a lookup. No extra RxNorm calls are made.
+- **Prompt:** one Grounding bullet: ask one short question instead of guessing; no invented dates or examples; no medicines, doses, temperatures or thresholds outside the sources; cite a source only for what it states.
+- **Output guardrail:** a known medicine name that is neither in the sources nor in the question is removed (`removed_unsourced_medicine`). Temperatures were not added: one more unit in the dose pattern would also remove the user's own temperature when it is echoed back ("103" -> "103 °F") and label it a dose.
+- **Triage rationale:** the schema description asks for one sentence restating only the reported symptoms and duration, with no statement about what is safe or manageable at home. A schema cannot enforce this; it is a prompt instruction.
+- **ICD codes:** not changed. Searching the live WHO API for the code alone (`5A11`, `CA23`, `8A80.Z`) returns unrelated entries (README limitation).

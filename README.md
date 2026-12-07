@@ -179,7 +179,7 @@ Open http://127.0.0.1:8000/. The health check is at `/health`. The interactive A
 | `TRIAGE_LLM_TIMEOUT_SECONDS`, `ROUTER_LLM_TIMEOUT_SECONDS`, `LLM_TIMEOUT_SECONDS`, `REQUEST_DEADLINE_SECONDS` | LLM and request time budgets. |
 | `EMERGENCY_NUMBER` | Default `112`. |
 | `MENTAL_HEALTH_HELPLINE_TEXT` | Overrides the default Tele-MANAS line; set it empty to hide the helpline. |
-| `RETRIEVED_SOURCE_MAX_CHARS` | Characters of each retrieved result placed in the prompt (default 6000). |
+| `RETRIEVED_SOURCE_MAX_CHARS` | Characters of each retrieved source placed in the prompt (default 6000). The FDA labels and the MedlinePlus page of a medication answer are capped separately; MedlinePlus health articles share one cap equally. |
 | `WHO_ICD_CLIENT_ID`, `WHO_ICD_CLIENT_SECRET`, `WHO_ICD_RELEASE` | WHO ICD-11 API. |
 | `OPENFDA_API_KEY` | Optional. |
 | `LOG_LEVEL` | Log level for the app and the MCP servers. |
@@ -263,6 +263,9 @@ pg_restore -h localhost -U postgres --clean --if-exists -d hospital_db hospital_
 - **The Docker image runs as root** and has no `HEALTHCHECK`.
 - **No backups.** Nothing backs up the database automatically; see the `pg_dump` / `pg_restore` commands under Development.
 - **The 16 KB body limit uses `Content-Length`.** A chunked request without that header is not limited before it is read.
+- **ICD-11 codes cannot be looked up by code.** "What does 5A11 mean?" sends the question to the WHO search, which is a text search: searching for `5A11`, `CA23` or `8A80.Z` alone returns unrelated entries (checked against the live API). Searching by condition name works.
+- **FDA labels for a salt form are not matched.** Ingredient matching is exact, so "metformin" does not match labels listing "METFORMIN HYDROCHLORIDE", and their warnings (for example on alcohol) are not used.
+- **Temperatures are not checked against the sources.** The output guardrail removes unsourced doses, links and known medicine names, but not a temperature such as "39 °C"; only the prompt forbids it.
 - **Injection detection is pattern-based.** It blocks known phrasings (ignore previous instructions, developer mode, DAN, "pretend you have no rules" and similar); a reworded attack can get past it and reach the LLM as user data.
 
 ## License

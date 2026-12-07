@@ -192,3 +192,18 @@ def test_icd_and_health_question_keeps_both():
 
     assert set(agents) == {"icd_information_agent",
                            "health_information_agent"}
+
+
+@pytest.mark.parametrize("text, name", [
+    ("Is paracetamol safe in pregnancy?", "paracetamol"),
+    ("What dose of paracetamol should an adult take?", "paracetamol"),
+    ("What is a safe dose of ibuprofen for a child?", "ibuprofen"),
+    ("aspirin?", "aspirin"),
+    ("Is potassium chloride safe?", "potassium chloride"),
+])
+def test_known_medicine_name_found_in_any_phrasing(text, name):
+    assert backend.extract_medication_name(text) == name
+
+
+def test_unknown_word_is_not_taken_as_a_medicine():
+    assert backend.extract_medication_name("Is walking safe in pregnancy?") == ""
