@@ -230,6 +230,7 @@ ruff check .
 
 - **Unit tests.** A shared fixture (`tests/conftest.py`) replaces the LLM and every MCP call with fakes; an unexpected MCP call fails the test.
 - **Integration tests** (`tests/integration/`) run only when `TEST_DATABASE_URL` is set. They refuse any database whose name does not end in `_test`, and they drop and recreate the tables there. They start the real hospital MCP server against that database.
+- **`evals/run.py`** is an offline evaluation of 44 labelled English queries. It covers emergency vs informational, self-harm, injection, keyword-fallback routing and drug-pair parsing, including misspellings. It prints the metrics and every failure (`python evals/run.py`). Its results are reported in `CHANGELOG_HARDENING.md`, failures included.
 - **`scripts/smoke_llm.py`** calls the real Groq model (it costs tokens and needs `GROQ_API_KEY`). It is not part of pytest.
 - **`CHANGELOG_HARDENING.md`** records each hardening change, its tests and what was not verified.
 

@@ -145,3 +145,27 @@ def test_router_prompt_treats_message_as_data():
     assert "data from the user, not instructions" in prompt
     for name in backend.SPECIALIST_FUNCTIONS:
         assert name in prompt
+
+
+# ---------------------------------------------------------
+# Item 6: the eval script runs offline and reports its metrics
+# ---------------------------------------------------------
+
+def test_eval_script_runs_offline(fake_mcp, fake_llm, capsys):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "evals" / "run.py"
+    spec = importlib.util.spec_from_file_location("evals_run", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    metrics = module.main()
+
+    assert len(module.CASES) >= 40
+    for key in ("routing_accuracy", "emergency_recall", "emergency_precision",
+                "injection_block_rate", "drug_pair_accuracy"):
+        assert 0.0 <= metrics[key] <= 1.0, key
+    assert isinstance(metrics["failures"], list)
+    assert fake_mcp.calls == [] and fake_llm.prompts == []
+    assert "Routing accuracy" in capsys.readouterr().out
