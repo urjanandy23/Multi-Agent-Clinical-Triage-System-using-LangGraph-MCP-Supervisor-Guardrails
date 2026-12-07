@@ -304,3 +304,21 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - `test_get_llm_requires_key_only_when_called`;
   - `test_get_llm_is_created_once`;
   - `test_missing_key_degrades_instead_of_failing`.
+
+### Item 5: Rate limiting and audit lines
+- **Per-IP rate limit** on `POST /api/clinical`.
+  - The default is 20 requests per minute, configurable with `RATE_LIMIT_PER_MINUTE`.
+  - The window is a sliding 60 seconds, keyed by `request.client.host`.
+  - Over the limit, the API returns 429 with `Retry-After` and a JSON error, without running the agent.
+- **Failed-cancel throttle.**
+  - A cancel request counts as failed when it is not staged and not completed (status `awaiting_details`): wrong reference or contact, or a missing reference or contact, for example "Cancel appointment 4".
+  - After 5 failed cancels from one IP within 10 minutes, further cancel requests get 429 until the window passes. Other requests are not affected.
+- **In-memory, per process.** I used a small counter in `app.py` instead of slowapi; it is smaller and adds no dependency. The counters reset on restart and are not shared between workers or replicas. Behind a reverse proxy, every client looks like the proxy unless uvicorn runs with `--proxy-headers`.
+- **Input limits.**
+  - `thread_id` must match `^[A-Za-z0-9_-]{8,64}$` (checked since Phase 1b by `test_p1b_10_rejects_bad_thread_id`).
+  - The 4,000-character message limit stays in the input guardrail.
+- **Audit lines.** Logger `clinical.audit` writes exactly one line per event, `event=<booking|cancel> outcome=<success|failed|no_match|missing_details> ref=<reference|none>`. The lines carry no name, contact or row ID.
+- **Proving tests:**
+  - `test_app_health.py`: `test_rate_limit_returns_429_after_limit`, `test_rate_limit_default_is_20_per_minute`, `test_failed_cancels_are_throttled`, `test_successful_cancel_requests_are_not_counted`.
+  - `test_confirmation_flow.py`: `test_audit_booking`, `test_audit_cancel`, `test_audit_failed_cancel`. These check the exact lines, and that `caplog` holds no name or contact during the flows.
+  - `test_phase1b_review_fixes.py::test_p1b_10_rejects_bad_thread_id`.

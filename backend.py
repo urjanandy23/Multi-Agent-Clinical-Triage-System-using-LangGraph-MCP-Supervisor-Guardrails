@@ -41,6 +41,14 @@ from mcp_client import get_clinical_tool, get_llm
 from prompts import build_final_prompt
 
 logger = logging.getLogger("clinical.backend")
+# One line per booking / cancellation outcome: event, outcome and booking
+# reference only, never a patient name or contact.
+audit_logger = logging.getLogger("clinical.audit")
+
+
+def audit(event: str, outcome: str, reference: str | None) -> None:
+    audit_logger.info("event=%s outcome=%s ref=%s",
+                      event, outcome, reference or "none")
 
 # Request id of the request being processed, for log lines written deep
 # inside tools and specialists (asyncio tasks inherit it).
@@ -1829,6 +1837,7 @@ async def prepare_cancellation(state: ClinicalState, text: str) -> dict:
     contact = extract_contact(text)
 
     if reference is None or contact is None:
+        audit("cancel", "missing_details", reference)
         return awaiting_details_result(CANCEL_DETAILS_MESSAGE)
 
     result = await call_mcp_tool(
@@ -1846,6 +1855,7 @@ async def prepare_cancellation(state: ClinicalState, text: str) -> dict:
         )
 
     if record.get("error"):
+        audit("cancel", "no_match", reference)
         return awaiting_details_result(
             "No active appointment matches that booking reference and "
             "contact. Please check both."
@@ -3771,6 +3781,14 @@ async def appointment_action(
 
     result = await call_mcp_tool("hospital_db", tool_name, pending["params"])
     answer, status = format_action_result(action, result)
+
+    data = parse_tool_json(result)
+    audit(
+        "booking" if action == "book" else "cancel",
+        "failed" if status == "appointment_action_failed" else "success",
+        (data.get("booking_reference") if isinstance(data, dict) else None)
+        or pending["params"].get("booking_reference"),
+    )
 
     update = {
         "pending_action": None,

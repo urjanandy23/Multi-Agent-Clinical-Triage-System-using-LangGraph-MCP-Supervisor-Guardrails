@@ -520,3 +520,55 @@ async def test_cancel_with_wrong_contact_is_not_staged(ref_services):
     assert result["awaiting_confirmation"] is False
     assert "No active appointment matches" in result["answer"]
     assert not ref_services.called("cancel_appointment")
+
+
+# ---------------------------------------------------------
+# Item 5: one audit line per booking / cancel / failed cancel,
+# with the booking reference and outcome only
+# ---------------------------------------------------------
+
+def audit_lines(caplog):
+    return [r.getMessage() for r in caplog.records
+            if r.name == "clinical.audit"]
+
+
+def assert_no_pii(caplog):
+    for pii in ("Test Patient", CONTACT, "+919876543210", "3210"):
+        assert pii not in caplog.text, pii
+
+
+async def test_audit_booking(ref_services, caplog):
+    caplog.set_level("INFO")
+    await ask(BOOK_REQUEST, "thread_audit_01")
+    await ask("yes", "thread_audit_01")
+
+    assert audit_lines(caplog) == [
+        f"event=booking outcome=success ref={REF}"
+    ]
+    assert_no_pii(caplog)
+
+
+async def test_audit_cancel(ref_services, caplog):
+    caplog.set_level("INFO")
+    await ask(CANCEL_REQUEST, "thread_audit_02")
+    await ask("yes", "thread_audit_02")
+
+    assert audit_lines(caplog) == [f"event=cancel outcome=success ref={REF}"]
+    assert_no_pii(caplog)
+
+
+async def test_audit_failed_cancel(ref_services, caplog):
+    caplog.set_level("INFO")
+    ref_services.responses["get_appointment"] = json.dumps({
+        "error": "No active appointment matches that booking reference "
+                 "and contact."
+    })
+
+    await ask(CANCEL_REQUEST, "thread_audit_03")
+    await ask("Cancel appointment 4", "thread_audit_04")
+
+    assert audit_lines(caplog) == [
+        f"event=cancel outcome=no_match ref={REF}",
+        "event=cancel outcome=missing_details ref=none",
+    ]
+    assert_no_pii(caplog)

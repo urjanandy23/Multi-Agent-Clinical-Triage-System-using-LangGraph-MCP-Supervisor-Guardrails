@@ -103,6 +103,11 @@ def fake_services(monkeypatch):
     monkeypatch.setattr(backend, "get_llm", lambda: fake_llm)
     monkeypatch.setattr(backend, "call_mcp_tool", fake_mcp)
 
+    # The API's rate-limit counters are process-wide: start each test clean.
+    import app
+
+    app.reset_rate_limits()
+
     # Each test gets its own in-memory conversation store.
     from langgraph.checkpoint.memory import InMemorySaver
 

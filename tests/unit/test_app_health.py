@@ -113,3 +113,104 @@ def test_api_passes_thread_and_confirm(client_factory, monkeypatch):
         "confirm": True,
         "action_id": "a1b2c3",
     }
+
+
+# ---------------------------------------------------------
+# Item 5: per-IP rate limit and failed-cancel throttle
+# ---------------------------------------------------------
+
+@pytest.fixture
+def api(monkeypatch):
+    monkeypatch.setenv("CHECKPOINTER", "memory")
+    monkeypatch.delenv("RATE_LIMIT_PER_MINUTE", raising=False)
+    app_module.reset_rate_limits()
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(app_module, "_now", lambda: clock["now"])
+    calls = []
+
+    async def fake_run(user_input, thread_id, confirm, action_id):
+        calls.append(user_input)
+        failed_cancel = user_input.lower().startswith("cancel booking")
+        return {
+            "thread_id": thread_id,
+            "answer": "ok",
+            "workflow_status": (
+                "awaiting_details" if failed_cancel else "completed"
+            ),
+        }
+
+    monkeypatch.setattr(app_module.backend, "run_clinical_agent", fake_run)
+
+    with TestClient(app_module.app) as client:
+        yield client, clock, calls
+
+    app_module.reset_rate_limits()
+
+
+def post(client, message):
+    return client.post("/api/clinical", json={"message": message})
+
+
+def test_rate_limit_returns_429_after_limit(api, monkeypatch):
+    client, clock, calls = api
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "3")
+
+    statuses = [post(client, "hello").status_code for _ in range(4)]
+
+    assert statuses == [200, 200, 200, 429]
+    assert len(calls) == 3
+
+    refused = post(client, "hello")
+    assert refused.status_code == 429
+    assert refused.json()["success"] is False
+    assert "Too many requests" in refused.json()["error"]
+    assert int(refused.headers["Retry-After"]) > 0
+
+    # The window slides: a minute later requests are accepted again.
+    clock["now"] += 61
+    assert post(client, "hello").status_code == 200
+
+
+def test_rate_limit_default_is_20_per_minute(api):
+    client, clock, calls = api
+
+    statuses = [post(client, "hello").status_code for _ in range(21)]
+
+    assert statuses.count(200) == 20
+    assert statuses[-1] == 429
+
+
+def test_failed_cancels_are_throttled(api):
+    client, clock, calls = api
+
+    for _ in range(5):
+        assert post(client, "Cancel booking K7MZQ2PX4D, contact 1111111111"
+                    ).status_code == 200
+
+    refused = post(client, "Cancel booking K7MZQ2PX4D, contact 2222222222")
+
+    assert refused.status_code == 429
+    assert "cancellation attempts" in refused.json()["error"]
+    assert len(calls) == 5  # the sixth attempt never reached the agent
+
+    # Other requests from the same client are not throttled.
+    assert post(client, "What are the symptoms of diabetes?").status_code == 200
+
+    # After 10 minutes cancels are accepted again.
+    clock["now"] += 601
+    assert post(client, "Cancel booking K7MZQ2PX4D, contact 1111111111"
+                ).status_code == 200
+
+
+def test_successful_cancel_requests_are_not_counted(api, monkeypatch):
+    client, clock, calls = api
+
+    async def staged(user_input, thread_id, confirm, action_id):
+        return {"thread_id": thread_id, "answer": "ok",
+                "workflow_status": "awaiting_confirmation"}
+
+    monkeypatch.setattr(app_module.backend, "run_clinical_agent", staged)
+
+    for _ in range(7):
+        assert post(client, "Cancel booking K7MZQ2PX4D, contact 9876543210"
+                    ).status_code == 200

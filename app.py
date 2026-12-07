@@ -3,6 +3,7 @@ import logging
 import os
 import sys
 import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 import uuid
@@ -17,6 +18,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field
 
 import backend
+from intent import detect_appointment_intent
 from mcp_client import MCP_SERVERS, get_clinical_server_tools
 from safe_logging import configure_logging
 
@@ -143,6 +145,48 @@ app.mount(
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 
+# ---------------------------------------------------------
+# Rate limiting (in-memory, per process)
+# ---------------------------------------------------------
+# Counters live in this process's memory: they reset on restart and are
+# not shared between workers or replicas. The client is identified by the
+# connecting address (request.client.host); behind a reverse proxy that
+# is the proxy's address unless uvicorn is run with --proxy-headers.
+
+FAILED_CANCEL_LIMIT = 5
+FAILED_CANCEL_WINDOW_SECONDS = 600
+_now = time.monotonic
+_request_hits: dict[str, deque] = defaultdict(deque)
+_failed_cancels: dict[str, deque] = defaultdict(deque)
+
+
+def rate_limit_per_minute() -> int:
+    try:
+        return max(1, int(os.getenv("RATE_LIMIT_PER_MINUTE", "20")))
+    except ValueError:
+        return 20
+
+
+def reset_rate_limits() -> None:
+    _request_hits.clear()
+    _failed_cancels.clear()
+
+
+def _recent(store: dict, key: str, window: float, now: float) -> deque:
+    hits = store[key]
+    while hits and hits[0] <= now - window:
+        hits.popleft()
+    return hits
+
+
+def _too_many(message: str, retry_after: float) -> JSONResponse:
+    return JSONResponse(
+        status_code=429,
+        headers={"Retry-After": str(max(1, int(retry_after) + 1))},
+        content={"success": False, "error": message},
+    )
+
+
 class ClinicalRequest(BaseModel):
     message: str
     # Server-generated (uuid4 hex) when absent; client ids are restricted
@@ -168,7 +212,32 @@ async def home(request: Request):
 
 
 @app.post("/api/clinical")
-async def clinical_triage(request_data: ClinicalRequest):
+async def clinical_triage(request_data: ClinicalRequest, request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    now = _now()
+
+    hits = _recent(_request_hits, client_ip, 60, now)
+
+    if len(hits) >= rate_limit_per_minute():
+        return _too_many(
+            "Too many requests. Please wait a minute and try again.",
+            hits[0] + 60 - now,
+        )
+
+    hits.append(now)
+
+    is_cancel = detect_appointment_intent(request_data.message) == "cancel"
+    failed = _recent(
+        _failed_cancels, client_ip, FAILED_CANCEL_WINDOW_SECONDS, now
+    )
+
+    if is_cancel and len(failed) >= FAILED_CANCEL_LIMIT:
+        return _too_many(
+            "Too many failed cancellation attempts. Please try again later "
+            "or contact the hospital directly.",
+            failed[0] + FAILED_CANCEL_WINDOW_SECONDS - now,
+        )
+
     try:
         user_message = request_data.message.strip()
 
@@ -189,6 +258,11 @@ async def clinical_triage(request_data: ClinicalRequest):
             confirm=request_data.confirm,
             action_id=request_data.action_id,
         )
+
+        # A cancel request that was neither staged nor completed (wrong
+        # reference or contact, or details missing) counts as failed.
+        if is_cancel and result.get("workflow_status") == "awaiting_details":
+            failed.append(now)
 
         return JSONResponse(
             content={
