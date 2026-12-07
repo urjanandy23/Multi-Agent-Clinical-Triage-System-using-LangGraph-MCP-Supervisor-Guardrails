@@ -3,9 +3,13 @@
 import pytest
 
 from intent import (
+    BOOKING_REFERENCE_ALPHABET,
     appointment_help_text,
     detect_appointment_intent,
     detect_write_intents,
+    is_booking_reference,
+    new_booking_reference,
+    normalize_contact,
 )
 
 CASES = [
@@ -62,7 +66,7 @@ def test_mixed_write_intents_are_both_detected():
 
 
 @pytest.mark.parametrize("text, fragment", [
-    ("how do I cancel an appointment?", "Cancel appointment <ID>"),
+    ("how do I cancel an appointment?", "Cancel booking <booking reference>"),
     ("What is your cancellation policy?", "not available"),
     ("how do I book an appointment?", "doctor"),
 ])
@@ -72,3 +76,41 @@ def test_informational_questions_get_explanation(text, fragment):
 
 def test_non_informational_text_has_no_help():
     assert appointment_help_text("Find hospitals in Bhopal") is None
+
+
+# ---------------------------------------------------------
+# P4-4: contact normalisation and booking references
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize("value, expected", [
+    ("9876543210", "9876543210"),
+    ("+91 98765-43210", "+919876543210"),
+    ("(022) 2345 6789", "02223456789"),
+    (" Test.User@Example.TEST ", "test.user@example.test"),
+    ("12345", None),
+    ("not-an-email", None),
+    ("a@b", None),
+    ("", None),
+    ("9" * 16, None),
+])
+def test_normalize_contact(value, expected):
+    assert normalize_contact(value) == expected
+
+
+def test_booking_reference_is_random_and_safe():
+    refs = {new_booking_reference() for _ in range(200)}
+
+    assert len(refs) == 200
+    for ref in refs:
+        assert len(ref) == 10
+        assert set(ref) <= set(BOOKING_REFERENCE_ALPHABET)
+        assert is_booking_reference(ref)
+
+    for ambiguous in "01OIL":
+        assert ambiguous not in BOOKING_REFERENCE_ALPHABET
+
+
+@pytest.mark.parametrize("value", ["4", "0000000004", "K7MZQ2PX4", "ABCDEFGHJK",
+                                   "2345678923", "K7MZQ2PX4O"])
+def test_integer_or_malformed_reference_rejected(value):
+    assert is_booking_reference(value) is False

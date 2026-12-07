@@ -22,7 +22,7 @@ DAY = next_weekday(0).isoformat()
 
 BOOK_REQUEST = (
     f"Book an appointment with doctor ID 1 on {DAY} at 09:00. "
-    "Patient name: Test Patient"
+    "Patient name: Test Patient, contact: 9876543210"
 )
 
 
@@ -86,7 +86,10 @@ async def test_original_request_never_counts_as_confirmation(booking_services):
 
 
 async def test_cancel_confirmed_in_separate_request(booking_services):
-    first = await ask("Please cancel appointment 4", "thread_cancel_1")
+    first = await ask(
+        "Please cancel booking K7MZQ2PX4D, contact 9876543210",
+        "thread_cancel_1",
+    )
 
     assert first["awaiting_confirmation"] is True
     assert first["pending_confirmation"]["action"] == "cancel"
@@ -95,7 +98,8 @@ async def test_cancel_confirmed_in_separate_request(booking_services):
     second = await ask("yes", "thread_cancel_1")
 
     assert booking_services.calls[-1] == (
-        "hospital_db", "cancel_appointment", {"appointment_id": 4}
+        "hospital_db", "cancel_appointment",
+        {"booking_reference": "K7MZQ2PX4D", "patient_contact": "9876543210"},
     )
     assert second["workflow_status"] == "appointment_cancellation_completed"
 
@@ -285,7 +289,8 @@ async def test_book_doctor_by_name(booking_services):
     )
 
     result = await ask(
-        f"Book Dr. Meera Patel on {DAY} at 10:00 for Test Patient",
+        f"Book Dr. Meera Patel on {DAY} at 10:00, contact 9876543210, "
+        "for Test Patient",
         "thread_name_001",
     )
 
@@ -384,3 +389,134 @@ async def test_status_not_derived_from_text(monkeypatch):
     })
 
     assert result["workflow_status"] == "specialists_completed"
+
+
+# ---------------------------------------------------------
+# P4-4: booking reference and contact-checked cancellation
+# ---------------------------------------------------------
+
+REF = "K7MZQ2PX4D"
+CONTACT = "9876543210"
+CANCEL_REQUEST = f"Cancel booking {REF}, contact {CONTACT}"
+
+APPOINTMENT_REF = json.dumps({
+    "booking_reference": REF,
+    "doctor_name": "Dr. Aarav Sharma",
+    "hospital": "City Care Hospital",
+    "appointment_at": f"{DAY}T09:00:00+05:30",
+    "status": "booked",
+})
+
+
+@pytest.fixture
+def ref_services(booking_services):
+    booking_services.responses["get_appointment"] = APPOINTMENT_REF
+    booking_services.responses["book_appointment"] = json.dumps({
+        "message": "Appointment booked successfully.",
+        "booking_reference": REF,
+        "doctor_name": "Dr. Aarav Sharma",
+        "appointment_at": f"{DAY}T09:00:00+05:30",
+        "status": "booked",
+    })
+    booking_services.responses["cancel_appointment"] = json.dumps({
+        "message": "Appointment cancelled successfully.",
+        "booking_reference": REF,
+        "doctor_name": "Dr. Aarav Sharma",
+        "appointment_at": f"{DAY}T09:00:00+05:30",
+        "status": "cancelled",
+        # Must never be shown even if a tool returned them.
+        "patient_name": "Test Patient",
+        "patient_contact": CONTACT,
+        "appointment_id": 4,
+    })
+    return booking_services
+
+
+@pytest.mark.parametrize("text", [
+    f"Book an appointment with doctor ID 1 on {DAY} at 09:00. "
+    "Patient name: Test Patient",
+    f"Book an appointment with doctor ID 1 on {DAY} at 09:00. "
+    "Patient name: Test Patient, contact: 12345",
+    f"Book an appointment with doctor ID 1 on {DAY} at 09:00. "
+    "Patient name: Test Patient, email: not-an-email",
+])
+async def test_booking_requires_valid_contact(ref_services, text):
+    result = await ask(text, "thread_p44_book1")
+
+    assert result["awaiting_confirmation"] is False
+    assert result["workflow_status"] == "awaiting_details"
+    assert "contact" in result["answer"].lower()
+    assert not ref_services.called("find_available_slots")
+
+
+async def test_booking_sends_normalised_contact_and_masks_it(ref_services):
+    staged = await ask(
+        f"Book an appointment with doctor ID 1 on {DAY} at 09:00. "
+        "Patient name: Test Patient, phone: +91 98765-43210",
+        "thread_p44_book2",
+    )
+
+    summary = staged["pending_confirmation"]["summary"]
+    assert "+919876543210" not in summary
+    assert "3210" in summary
+
+    done = await ask("yes", "thread_p44_book2")
+
+    book = [c for c in ref_services.calls if c[1] == "book_appointment"]
+    assert book[0][2]["patient_contact"] == "+919876543210"
+    assert f"Booking reference: {REF}" in done["answer"]
+    assert "Test Patient" not in done["answer"]
+
+
+@pytest.mark.parametrize("text", [
+    "Cancel appointment 4",
+    "Please cancel appointment 4",
+    f"Cancel appointment 4, contact {CONTACT}",
+    f"Cancel booking {REF}",
+])
+async def test_cancel_needs_reference_and_contact(ref_services, text):
+    result = await ask(text, "thread_p44_cancel1")
+
+    assert result["awaiting_confirmation"] is False
+    assert "booking reference" in result["answer"].lower()
+    assert not ref_services.called("get_appointment")
+    assert not ref_services.called("cancel_appointment")
+
+
+async def test_cancel_with_reference_and_contact(ref_services):
+    staged = await ask(CANCEL_REQUEST, "thread_p44_cancel2")
+
+    assert staged["awaiting_confirmation"] is True
+    assert ref_services.calls[-1] == (
+        "hospital_db", "get_appointment",
+        {"booking_reference": REF, "patient_contact": CONTACT},
+    )
+    assert REF in staged["pending_confirmation"]["summary"]
+
+    done = await ask("yes", "thread_p44_cancel2")
+
+    assert ref_services.calls[-1] == (
+        "hospital_db", "cancel_appointment",
+        {"booking_reference": REF, "patient_contact": CONTACT},
+    )
+    assert done["workflow_status"] == "appointment_cancellation_completed"
+
+    answer = done["answer"]
+    assert f"Booking reference: {REF}" in answer
+    assert "Dr. Aarav Sharma" in answer
+    assert "Status: cancelled" in answer
+    for pii in ("Test Patient", CONTACT, "Appointment ID"):
+        assert pii not in answer
+
+
+async def test_cancel_with_wrong_contact_is_not_staged(ref_services):
+    ref_services.responses["get_appointment"] = json.dumps({
+        "error": "No active appointment matches that booking reference "
+                 "and contact."
+    })
+
+    result = await ask(CANCEL_REQUEST, "thread_p44_cancel3")
+
+    assert result["awaiting_confirmation"] is False
+    assert "No active appointment matches" in result["answer"]
+    assert not ref_services.called("cancel_appointment")

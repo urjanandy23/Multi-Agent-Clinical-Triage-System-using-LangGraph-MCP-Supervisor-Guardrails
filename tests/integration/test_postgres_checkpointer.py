@@ -35,7 +35,7 @@ async def test_state_survives_between_requests(clean_checkpoints, fake_mcp,
         backend.set_clinical_graph(graph)
         first = await backend.run_clinical_agent(
             f"Book an appointment with doctor ID 1 on {day} at 09:00. "
-            "Patient name: Test Patient",
+            "Patient name: Test Patient, contact: 9876543210",
             thread_id,
         )
 

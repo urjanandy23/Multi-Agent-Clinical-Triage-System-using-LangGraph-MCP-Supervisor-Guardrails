@@ -230,7 +230,7 @@ def booking_fixtures(fake_mcp):
     return {
         "request": (
             f"Book an appointment with doctor ID 1 on {day} at 09:00. "
-            "Patient name: Test Patient."
+            "Patient name: Test Patient, contact: 9876543210."
         )
     }
 

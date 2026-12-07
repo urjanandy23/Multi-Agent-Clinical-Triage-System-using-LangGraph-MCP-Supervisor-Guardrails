@@ -47,14 +47,18 @@ def test_hospital_bad_date():
 
 def test_hospital_bad_appointment_time():
     reply = assert_clean(
-        hospital_db_mcp.book_appointment(1, "Test Patient", "x-SECRET")
+        hospital_db_mcp.book_appointment(
+            1, "Test Patient", "x-SECRET", "9876543210"
+        )
     )
     assert "ISO 8601" in reply["error"]
 
 
 @pytest.mark.parametrize("call", [
     lambda: hospital_db_mcp.find_available_slots(1, "2030-01-07", "SECRET/Zone"),
-    lambda: hospital_db_mcp.get_appointment(1, "SECRET/Zone"),
+    lambda: hospital_db_mcp.get_appointment(
+        "K7MZQ2PX4D", "9876543210", "SECRET/Zone"
+    ),
 ])
 def test_hospital_bad_timezone(call):
     reply = assert_clean(call())

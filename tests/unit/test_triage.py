@@ -250,7 +250,7 @@ async def test_emergency_reply_while_pending_has_triage(fake_mcp):
     })
     await backend.run_clinical_agent(
         f"Book an appointment with doctor ID 1 on {day} at 09:00. "
-        "Patient name: Test Patient", "thread_triage_pend",
+        "Patient name: Test Patient, contact: 9876543210", "thread_triage_pend",
     )
 
     result = await backend.run_clinical_agent(

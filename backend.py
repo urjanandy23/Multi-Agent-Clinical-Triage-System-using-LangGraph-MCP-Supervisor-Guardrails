@@ -28,10 +28,12 @@ from emergency import (
     self_harm_reply,
 )
 from intent import (
-    APPOINTMENT_WORD,
+    EMAIL,
     appointment_help_text,
     detect_appointment_intent,
     detect_write_intents,
+    is_booking_reference,
+    normalize_contact,
 )
 from mcp_client import get_clinical_tool, llm
 from prompts import build_final_prompt
@@ -764,6 +766,7 @@ AGENT_KEYWORDS = {
         "dermatologist",
         "clinic",
         "appointment",
+        "booking",
         "available slot",
         "available doctor",
         "book an appointment",
@@ -1474,6 +1477,34 @@ def extract_doctor_name(text: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+CONTACT_VALUE = re.compile(
+    r"\b(?:contact|phone|mobile|email|e-mail)"
+    r"(?:\s*(?:number|no\.?|id))?\s*[:=]?\s*"
+    r"(\S+@\S+|\(?\+?\d[\d\s().-]*\d|\S+)",
+    re.IGNORECASE,
+)
+
+
+def extract_contact(text: str) -> str | None:
+    """Normalised phone or email from 'contact: ...', 'phone ...',
+    'email ...' or a bare email address; None when absent or invalid."""
+
+    match = CONTACT_VALUE.search(text)
+
+    if match:
+        return normalize_contact(match.group(1).rstrip(".,;"))
+
+    email = EMAIL.search(text.lower())
+    return normalize_contact(email.group(0)) if email else None
+
+
+def mask_contact(contact: str) -> str:
+    if "@" in contact:
+        name, domain = contact.split("@", 1)
+        return f"{name[:1]}***@{domain}"
+    return "*" * (len(contact) - 4) + contact[-4:]
+
+
 def awaiting_confirmation_result(
     state: ClinicalState,
     action: str,
@@ -1601,17 +1632,19 @@ async def prepare_booking(state: ClinicalState, text: str) -> dict:
     date_match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
     time_match = re.search(r"\b(\d{1,2}):(\d{2})\b", text)
     patient_name = extract_patient_name(text)
+    contact = extract_contact(text)
 
     doctor, doctor_message = await resolve_doctor(text)
 
     if doctor_message:
         return awaiting_details_result(doctor_message)
 
-    if not all([doctor, date_match, time_match, patient_name]):
+    if not all([doctor, date_match, time_match, patient_name, contact]):
         return awaiting_details_result(
             "To book an appointment, provide the doctor (name or ID), "
-            "date (YYYY-MM-DD), time (HH:MM), and patient name "
-            "using 'Patient name: ...'. "
+            "date (YYYY-MM-DD), time (HH:MM), patient name "
+            "using 'Patient name: ...', and a contact phone number or "
+            "email using 'Contact: ...' (needed later to cancel). "
             "The booking will require your explicit confirmation."
         )
 
@@ -1693,6 +1726,7 @@ async def prepare_booking(state: ClinicalState, text: str) -> dict:
         + f"\nDate: {appointment_date}"
         + f"\nTime: {requested_slot.strftime('%H:%M')}"
         + f"\nPatient: {patient_name}"
+        + f"\nContact: {mask_contact(contact)}"
     )
 
     return awaiting_confirmation_result(
@@ -1701,6 +1735,7 @@ async def prepare_booking(state: ClinicalState, text: str) -> dict:
         {
             "doctor_id": doctor["doctor_id"],
             "patient_name": patient_name,
+            "patient_contact": contact,
             "appointment_at": appointment_at,
             "reason": "Appointment booked through Clinical Triage Agent",
         },
@@ -1714,33 +1749,38 @@ ONE_WRITE_ACTION_MESSAGE = (
 )
 
 
-def extract_appointment_id(text: str) -> int | None:
-    """Read the appointment ID from 'appointment 4', 'booking #12',
-    'cancel 4' (misspellings of "appointment" accepted)."""
+CANCEL_DETAILS_MESSAGE = (
+    "To cancel, send the booking reference you were given when booking "
+    "and the contact used for the booking, for example: "
+    "'Cancel booking <booking reference>, contact <phone or email>'. "
+    "Appointment numbers are not accepted."
+)
 
-    lowered = text.lower()
 
-    match = re.search(
-        rf"\b{APPOINTMENT_WORD}\s*(?:id)?\s*[:#]?\s*(\d+)\b", lowered
-    ) or re.search(r"\bcancel\s+(?:id\s*)?#?\s*(\d+)\b", lowered)
-
-    return int(match.group(1)) if match else None
+def extract_booking_reference(text: str) -> str | None:
+    for token in re.findall(r"\b[A-Za-z0-9]{10}\b", text):
+        if is_booking_reference(token):
+            return token.upper()
+    return None
 
 
 async def prepare_cancellation(state: ClinicalState, text: str) -> dict:
-    """Look the appointment up (read-only) and stage its cancellation."""
+    """Look the appointment up (read-only) and stage its cancellation.
 
-    appointment_id = extract_appointment_id(text)
+    Needs the booking reference plus the contact given at booking; a
+    guessed integer ID is never looked up.
+    """
 
-    if appointment_id is None:
-        return awaiting_details_result(
-            "Please provide the appointment ID you want to cancel."
-        )
+    reference = extract_booking_reference(text)
+    contact = extract_contact(text)
+
+    if reference is None or contact is None:
+        return awaiting_details_result(CANCEL_DETAILS_MESSAGE)
 
     result = await call_mcp_tool(
         "hospital_db",
         "get_appointment",
-        {"appointment_id": appointment_id},
+        {"booking_reference": reference, "patient_contact": contact},
     )
     record = parse_tool_json(result)
 
@@ -1753,15 +1793,15 @@ async def prepare_cancellation(state: ClinicalState, text: str) -> dict:
 
     if record.get("error"):
         return awaiting_details_result(
-            f"No appointment with ID {appointment_id} was found. "
-            "Please check the ID."
+            "No active appointment matches that booking reference and "
+            "contact. Please check both."
         )
 
     status = record.get("status")
 
     if status != "booked":
         return awaiting_details_result(
-            f"Appointment {appointment_id} is not active (status: {status}), "
+            f"Booking {reference} is not active (status: {status}), "
             "so it cannot be cancelled."
         )
 
@@ -1776,19 +1816,19 @@ async def prepare_cancellation(state: ClinicalState, text: str) -> dict:
 
     if when <= datetime.now(timezone.utc):
         return awaiting_details_result(
-            f"Appointment {appointment_id} is already in the past, so it "
+            f"Booking {reference} is already in the past, so it "
             "cannot be cancelled here."
         )
 
     summary = (
-        f"Cancel appointment {appointment_id} with {record.get('doctor_name')} "
+        f"Cancel booking {reference} with {record.get('doctor_name')} "
         f"at {record.get('hospital')} on {when.strftime('%Y-%m-%d %H:%M')}?"
     )
 
     return awaiting_confirmation_result(
         state,
         "cancel",
-        {"appointment_id": appointment_id},
+        {"booking_reference": reference, "patient_contact": contact},
         summary,
     )
 
@@ -3561,10 +3601,11 @@ def format_action_result(action: str, result: str) -> tuple[str, str]:
 
     lines = [data.get("message", f"The {noun} was completed.")]
 
+    # Only these fields are shown; never patient name, contact or the
+    # internal appointment ID, even if a tool returned them.
     for label, key in [
-        ("Appointment ID", "appointment_id"),
-        ("Doctor ID", "doctor_id"),
-        ("Patient", "patient_name"),
+        ("Booking reference", "booking_reference"),
+        ("Doctor", "doctor_name"),
         ("Date and time", "appointment_at"),
         ("Status", "status"),
     ]:

@@ -132,7 +132,7 @@ async def test_write_request_always_reaches_hospital_agent(fake_llm,
 
     result = await backend.run_clinical_agent(
         f"Book an appointment with doctor ID 1 on {day} at 09:00. "
-        "Patient name: Test Patient", "thread_router_write",
+        "Patient name: Test Patient, contact: 9876543210", "thread_router_write",
     )
 
     assert "hospital_agent" in result["selected_agents"]

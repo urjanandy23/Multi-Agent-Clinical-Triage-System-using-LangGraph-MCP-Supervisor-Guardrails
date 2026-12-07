@@ -6,6 +6,7 @@ as `"cancel" in text`, which misfired on "cancellation policy",
 """
 
 import re
+import secrets
 import unicodedata
 
 # "appointment" and common misspellings (apointment, appointmnt,
@@ -130,7 +131,9 @@ def appointment_help_text(text: str) -> str | None:
     if CANCEL_INFO.search(normalized):
         return (
             "To cancel a booked appointment here, send "
-            "'Cancel appointment <ID>'. You will be shown the appointment "
+            "'Cancel booking <booking reference>, contact <phone or email>' "
+            "with the contact given at booking. You will be shown the "
+            "appointment "
             "details and asked to confirm before anything is cancelled. "
             "Hospital cancellation policies (fees, notice periods) are not "
             "available in this assistant; please contact the hospital "
@@ -146,3 +149,52 @@ def appointment_help_text(text: str) -> str | None:
         )
 
     return None
+
+
+# ---------------------------------------------------------
+# P4-4: patient contact and booking reference
+# ---------------------------------------------------------
+
+EMAIL = re.compile(r"[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}")
+PHONE = re.compile(r"\+?\d{10,15}")
+
+
+def normalize_contact(value: str) -> str | None:
+    """Return a phone (+ and digits, 10-15 digits) or a lower-case email,
+    or None when the value is neither."""
+
+    value = str(value or "").strip()
+
+    if "@" in value:
+        email = value.lower()
+        return email if len(email) <= 100 and EMAIL.fullmatch(email) else None
+
+    phone = re.sub(r"[\s().-]", "", value)
+    return phone if PHONE.fullmatch(phone) else None
+
+
+# No 0/O, 1/I/L: easy to read out and type. Random, so it says nothing
+# about the internal row ID.
+BOOKING_REFERENCE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+BOOKING_REFERENCE_LENGTH = 10
+_REF_CHAR = f"[{BOOKING_REFERENCE_ALPHABET}]"
+BOOKING_REFERENCE = re.compile(
+    rf"(?={_REF_CHAR}*\d)(?={_REF_CHAR}*[A-Z])"
+    rf"{_REF_CHAR}{{{BOOKING_REFERENCE_LENGTH}}}"
+)
+
+
+def is_booking_reference(value: str) -> bool:
+    """Ten safe-alphabet characters with at least one letter and one digit."""
+
+    return bool(BOOKING_REFERENCE.fullmatch(str(value or "").strip().upper()))
+
+
+def new_booking_reference() -> str:
+    while True:
+        ref = "".join(
+            secrets.choice(BOOKING_REFERENCE_ALPHABET)
+            for _ in range(BOOKING_REFERENCE_LENGTH)
+        )
+        if is_booking_reference(ref):
+            return ref

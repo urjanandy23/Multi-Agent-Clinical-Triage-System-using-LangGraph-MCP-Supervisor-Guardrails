@@ -247,3 +247,25 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - The console showed one `script-src-attr` CSP violation from `purify.min.js`. The browser blocked the `onerror` attribute while DOMPurify parsed the untrusted HTML, so the CSP acted as a second layer.
   - The quick-prompt buttons worked, and html2pdf produced a 4,844-byte PDF blob under the CSP. No file was downloaded.
   - Not checked: a real LLM answer that echoes HTML. The payload was passed to the rendering function directly.
+
+### Item 2: Cancel authorization (P4-4)
+- **Booking needs a contact.** `book_appointment` requires `patient_contact`: a phone number (+ and 10-15 digits after removing spaces, dashes and brackets) or an email address. `normalize_contact` in `intent.py` is used by both the backend and the MCP server, and the normalised value is stored. In the chat, the contact is read from "Contact:", "Phone:" or "Email:", or from a bare email address. The confirmation summary shows it masked (for example `******3210`).
+- **Booking reference.**
+  - Each booking gets a random 10-character `booking_reference`. It uses the alphabet `A-Z` and `2-9` without the look-alikes 0/O and 1/I/L, comes from `secrets`, and has at least one letter and one digit.
+  - The column has a unique index, and an insert that clashes on it is retried (up to 5 times) in a savepoint.
+  - The integer primary key stays internal and is no longer returned by any tool.
+- **Cancel and lookup.** `get_appointment` and `cancel_appointment` take `booking_reference` plus `patient_contact` and match only booked rows where both match. Every miss gets the same error, so a reply never reveals which part was wrong: a malformed reference, a guessed integer ID, the wrong contact or an already-cancelled booking. In the chat, "Cancel appointment 4" now asks for the reference and contact and makes no database call.
+- **Reply contents.** Booking and cancel replies show only booking reference, doctor name, date/time and status. `format_action_result` uses a whitelist, so a patient name, contact or row ID is not shown even if a tool returned one.
+- **Schema.** `database_schema.sql` adds the column (in `CREATE TABLE`, plus `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` for existing databases) and the unique index. `seed_db.py` backfills references for rows that have none. Older rows without a contact cannot be cancelled through the assistant. No migrations folder.
+- **Routing fix.** "booking" was added to the hospital keywords. Without it, the keyword fallback also sent "Cancel booking ..." to the health agent.
+- **Tests converted.** Existing booking texts gained a contact, and existing cancel texts now use a reference plus contact. The concurrent-booking test passes a contact.
+- **Proving tests:**
+  - `test_confirmation_flow.py`: `test_booking_requires_valid_contact`, `test_booking_sends_normalised_contact_and_masks_it`, `test_cancel_needs_reference_and_contact`, `test_cancel_with_reference_and_contact`, `test_cancel_with_wrong_contact_is_not_staged`.
+  - `test_intent.py`: contact normalisation and reference format tests.
+  - Integration, `test_booking_flow_e2e.py::test_cancel_tool_checks_reference_and_contact` (against `hospital_db_test`):
+    - wrong contact fails;
+    - the integer ID fails;
+    - the correct reference and contact succeed;
+    - no name or contact appears in the reply.
+  - The end-to-end flow also checks that a guessed integer ID is not staged.
+- **To apply to an existing dev database:** re-run `database_schema.sql`, then `seed_db.py`. This was not run against `hospital_db`.

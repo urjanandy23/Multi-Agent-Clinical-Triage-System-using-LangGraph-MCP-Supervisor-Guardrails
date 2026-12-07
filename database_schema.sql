@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS appointments (
     doctor_id INTEGER NOT NULL REFERENCES doctors(id),
     patient_name VARCHAR(150) NOT NULL,
     patient_contact VARCHAR(100),
+    booking_reference VARCHAR(12),
     appointment_at TIMESTAMPTZ NOT NULL,
     reason TEXT,
     status VARCHAR(30) NOT NULL DEFAULT 'booked'
@@ -62,6 +63,14 @@ CREATE INDEX IF NOT EXISTS idx_appointments_doctor_time
 
 CREATE INDEX IF NOT EXISTS idx_appointments_status
     ON appointments(status);
+
+-- P4-4: random booking reference given to the patient; the integer id
+-- stays internal. ALTER covers databases created before the column.
+ALTER TABLE appointments
+    ADD COLUMN IF NOT EXISTS booking_reference VARCHAR(12);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_booking_reference
+    ON appointments(booking_reference);
 
 -- Sample hospital
 INSERT INTO hospitals (name, address, city, state, phone)

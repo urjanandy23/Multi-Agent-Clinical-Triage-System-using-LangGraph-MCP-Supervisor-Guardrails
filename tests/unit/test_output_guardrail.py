@@ -200,7 +200,7 @@ def booking(fake_mcp):
     })
     fake_mcp.responses["search_health_topics"] = HEALTH_SOURCE
     return (f"Book an appointment with doctor ID 1 on {day} at 09:00. "
-            "Patient name: Test Patient.")
+            "Patient name: Test Patient, contact: 9876543210.")
 
 
 async def test_booking_only_reply_untouched(fake_llm, booking):

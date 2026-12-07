@@ -10,6 +10,7 @@ import psycopg
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 
+from intent import is_booking_reference, new_booking_reference, normalize_contact
 from safe_logging import configure_logging
 
 logger = logging.getLogger("hospital_db_mcp")
@@ -320,8 +321,12 @@ def book_appointment(
             "error": "Patient name is required and must be at most 150 characters."
         })
 
-    if len(patient_contact) > 100:
-        return to_json({"error": "Patient contact must be at most 100 characters."})
+    contact = normalize_contact(patient_contact)
+
+    if contact is None:
+        return to_json({
+            "error": "A valid patient contact (phone number or email) is required."
+        })
 
     try:
         tz = get_timezone(timezone_name)
@@ -428,38 +433,54 @@ def book_appointment(
                     "error": "This appointment slot has already been booked."
                 })
 
-            cur.execute(
-                """
-                INSERT INTO appointments (
-                    doctor_id,
-                    patient_name,
-                    patient_contact,
-                    appointment_at,
-                    reason,
-                    status
-                )
-                VALUES (%s, %s, %s, %s, %s, 'booked')
-                RETURNING id, doctor_id, patient_name,
-                          appointment_at, status
-                """,
-                (
-                    doctor_id,
-                    patient_name,
-                    patient_contact.strip(),
-                    requested,
-                    reason.strip(),
-                ),
-            )
+            # The reference is random; on the (unlikely) clash with an
+            # existing one, retry inside a savepoint.
+            for _ in range(5):
+                try:
+                    with conn.transaction():
+                        cur.execute(
+                            """
+                            INSERT INTO appointments (
+                                doctor_id,
+                                patient_name,
+                                patient_contact,
+                                booking_reference,
+                                appointment_at,
+                                reason,
+                                status
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, 'booked')
+                            RETURNING booking_reference, appointment_at,
+                                      status,
+                                      (SELECT name FROM doctors WHERE id = %s)
+                            """,
+                            (
+                                doctor_id,
+                                patient_name,
+                                contact,
+                                new_booking_reference(),
+                                requested,
+                                reason.strip(),
+                                doctor_id,
+                            ),
+                        )
+                    break
+                except psycopg.errors.UniqueViolation as exc:
+                    if "booking_reference" not in str(exc.diag.constraint_name):
+                        raise
+            else:
+                return to_json({
+                    "error": "The booking could not be saved. Please try again."
+                })
 
             row = cur.fetchone()
 
     return to_json({
         "message": "Appointment booked successfully.",
-        "appointment_id": row[0],
-        "doctor_id": row[1],
-        "patient_name": row[2],
-        "appointment_at": row[3].isoformat(),
-        "status": row[4],
+        "booking_reference": row[0],
+        "doctor_name": row[3],
+        "appointment_at": row[1].astimezone(tz).isoformat(),
+        "status": row[2],
     })
 
 
@@ -467,37 +488,72 @@ def book_appointment(
 # Tool 5: Cancel an appointment
 # =========================================================
 
+NO_MATCHING_APPOINTMENT = (
+    "No active appointment matches that booking reference and contact."
+)
+
+
+def _reference_and_contact(booking_reference, patient_contact):
+    """(reference, contact), or None when either is malformed."""
+
+    reference = str(booking_reference or "").strip().upper()
+    contact = normalize_contact(patient_contact)
+
+    if not is_booking_reference(reference) or contact is None:
+        return None
+
+    return reference, contact
+
+
 @mcp.tool()
-def cancel_appointment(appointment_id: int) -> str:
-    """Cancel an existing booked appointment by its ID."""
+def cancel_appointment(
+    booking_reference: str,
+    patient_contact: str,
+    timezone_name: str = DEFAULT_TIMEZONE,
+) -> str:
+    """Cancel a booked appointment.
+
+    Needs the booking reference and the contact given at booking. The
+    reply has no patient name or contact.
+    """
+
+    try:
+        tz = get_timezone(timezone_name)
+    except ValueError:
+        return to_json({"error": "Unknown timezone."})
+
+    key = _reference_and_contact(booking_reference, patient_contact)
+
+    if key is None:
+        return to_json({"error": NO_MATCHING_APPOINTMENT})
 
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                UPDATE appointments
+                UPDATE appointments a
                 SET status = 'cancelled'
-                WHERE id = %s
-                  AND status = 'booked'
-                RETURNING id, doctor_id, patient_name,
-                          appointment_at, status
+                FROM doctors d
+                WHERE d.id = a.doctor_id
+                  AND a.booking_reference = %s
+                  AND a.patient_contact = %s
+                  AND a.status = 'booked'
+                RETURNING a.booking_reference, d.name,
+                          a.appointment_at, a.status
                 """,
-                (appointment_id,),
+                key,
             )
             row = cur.fetchone()
 
     if row is None:
-        return to_json({
-            "error": "Appointment not found or it is no longer booked."
-        })
+        return to_json({"error": NO_MATCHING_APPOINTMENT})
 
     return to_json({
         "message": "Appointment cancelled successfully.",
-        "appointment_id": row[0],
-        "doctor_id": row[1],
-        "patient_name": row[2],
-        "appointment_at": row[3].isoformat(),
-        "status": row[4],
+        "booking_reference": row[0],
+        "doctor_name": row[1],
+        "appointment_at": row[2].astimezone(tz).isoformat(),
+        "status": row[3],
     })
 
 
@@ -507,12 +563,14 @@ def cancel_appointment(appointment_id: int) -> str:
 
 @mcp.tool()
 def get_appointment(
-    appointment_id: int,
+    booking_reference: str,
+    patient_contact: str,
     timezone_name: str = DEFAULT_TIMEZONE,
 ) -> str:
-    """Return doctor, hospital, time and status of one appointment.
+    """Return doctor, hospital, time and status of one booked appointment.
 
-    Patient name and contact are deliberately not returned.
+    Needs the booking reference and the contact given at booking. Patient
+    name and contact are deliberately not returned.
     """
 
     try:
@@ -520,26 +578,34 @@ def get_appointment(
     except ValueError:
         return to_json({"error": "Unknown timezone."})
 
+    key = _reference_and_contact(booking_reference, patient_contact)
+
+    if key is None:
+        return to_json({"error": NO_MATCHING_APPOINTMENT})
+
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT a.id, d.name, h.name, a.appointment_at, a.status
+                SELECT a.booking_reference, d.name, h.name,
+                       a.appointment_at, a.status
                 FROM appointments a
                 JOIN doctors d ON d.id = a.doctor_id
                 JOIN departments dep ON dep.id = d.department_id
                 JOIN hospitals h ON h.id = dep.hospital_id
-                WHERE a.id = %s
+                WHERE a.booking_reference = %s
+                  AND a.patient_contact = %s
+                  AND a.status = 'booked'
                 """,
-                (appointment_id,),
+                key,
             )
             row = cur.fetchone()
 
     if row is None:
-        return to_json({"error": "Appointment not found."})
+        return to_json({"error": NO_MATCHING_APPOINTMENT})
 
     return to_json({
-        "appointment_id": row[0],
+        "booking_reference": row[0],
         "doctor_name": row[1],
         "hospital": row[2],
         "appointment_at": row[3].astimezone(tz).isoformat(),

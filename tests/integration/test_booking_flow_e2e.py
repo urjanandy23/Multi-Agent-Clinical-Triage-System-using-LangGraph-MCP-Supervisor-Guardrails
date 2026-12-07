@@ -106,7 +106,7 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
     def book_request(time):
         return (
             f"Book Dr. {doctor_name} on {day} at {time}. "
-            "Patient name: E2E Patient"
+            "Patient name: E2E Patient, contact: 9876543210"
         )
 
     async with postgres_graph(database_url) as graph:
@@ -134,11 +134,16 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
         )
         booked = rows(
             database_url,
-            "SELECT id, doctor_id, status FROM appointments",
+            "SELECT id, doctor_id, status, booking_reference, "
+            "patient_contact FROM appointments",
         )
         assert len(booked) == 1
-        appointment_id, booked_doctor, status = booked[0]
+        appointment_id, booked_doctor, status, reference, contact = booked[0]
         assert (booked_doctor, status) == (doctor_id, "booked")
+        assert contact == "9876543210"
+        assert f"Booking reference: {reference}" in done["answer"]
+        assert "E2E Patient" not in done["answer"]
+        cancel_request = f"Cancel booking {reference}, contact 9876543210"
 
         # 3. Same slot again: refused before confirmation, free slots shown.
         again = await ask(book_request(times[0]), thread_a)
@@ -161,11 +166,14 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
         assert wrong["workflow_status"] == "appointment_action_cancelled"
         assert appointment_count(database_url) == 1
 
-        # 6. Stage a cancel, reply "no": still booked.
-        staged = await ask(f"Cancel appointment {appointment_id}", thread_a)
+        # 6. Stage a cancel, reply "no": still booked. A guessed integer
+        #    ID is not accepted.
+        guessed = await ask(f"Cancel appointment {appointment_id}", thread_a)
+        assert guessed["awaiting_confirmation"] is False
+        staged = await ask(cancel_request, thread_a)
         assert staged["awaiting_confirmation"] is True, staged["answer"]
         assert staged["pending_confirmation"]["summary"].startswith(
-            f"Cancel appointment {appointment_id} with Dr. {doctor_name}"
+            f"Cancel booking {reference} with Dr. {doctor_name}"
         )
         declined = await ask("no", thread_a)
         assert declined["workflow_status"] == "appointment_action_cancelled"
@@ -176,7 +184,7 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
         )[0][0] == "booked"
 
         # 7. Stage a cancel, confirm: status cancelled.
-        staged = await ask(f"Cancel appointment {appointment_id}", thread_a)
+        staged = await ask(cancel_request, thread_a)
         done = await ask(
             "I confirm", thread_a, confirm=True,
             action_id=staged["pending_confirmation"]["action_id"],
@@ -184,6 +192,8 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
         assert done["workflow_status"] == (
             "appointment_cancellation_completed"
         ), done["answer"]
+        assert "E2E Patient" not in done["answer"]
+        assert "9876543210" not in done["answer"]
         assert rows(
             database_url,
             "SELECT status FROM appointments WHERE id = %s",
@@ -216,3 +226,61 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
         assert expired["workflow_status"] == "appointment_action_expired"
         assert "expired" in expired["answer"]
         assert appointment_count(database_url) == 2
+
+
+def test_cancel_tool_checks_reference_and_contact(empty_database,
+                                                  seed_database, monkeypatch):
+    """P4-4, at the MCP tool: reference plus matching contact, no PII out."""
+
+    seed_database(empty_database)
+    monkeypatch.setattr(hospital_db_mcp, "DATABASE_URL", empty_database)
+    doctor_id = rows(empty_database,
+                     "SELECT id FROM doctors ORDER BY id LIMIT 1")[0][0]
+    slot = f"{next_monday().isoformat()}T09:30:00+05:30"
+
+    refused = json.loads(hospital_db_mcp.book_appointment(
+        doctor_id, "Tool Patient", slot, ""
+    ))
+    assert "contact" in refused["error"].lower()
+
+    booked = json.loads(hospital_db_mcp.book_appointment(
+        doctor_id, "Tool Patient", slot, "Tool.Patient@Example.TEST"
+    ))
+    reference = booked["booking_reference"]
+    assert set(booked) == {"message", "booking_reference", "doctor_name",
+                           "appointment_at", "status"}
+
+    appointment_id, stored_ref, stored_contact = rows(
+        empty_database,
+        "SELECT id, booking_reference, patient_contact FROM appointments",
+    )[0]
+    assert stored_ref == reference
+    assert stored_contact == "tool.patient@example.test"
+
+    def cancel(ref, contact):
+        return json.loads(hospital_db_mcp.cancel_appointment(ref, contact))
+
+    no_match = {"error": "No active appointment matches that booking "
+                         "reference and contact."}
+
+    # Wrong contact, guessed integer ID, empty reference: all refused alike.
+    assert cancel(reference, "someone.else@example.test") == no_match
+    assert cancel(str(appointment_id), "tool.patient@example.test") == no_match
+    assert cancel("", "tool.patient@example.test") == no_match
+    assert json.loads(hospital_db_mcp.get_appointment(
+        str(appointment_id), "tool.patient@example.test"
+    )) == no_match
+    assert rows(empty_database, "SELECT status FROM appointments")[0][0] == (
+        "booked"
+    )
+
+    # Correct reference (any case) and contact (any formatting): cancelled.
+    done = cancel(reference.lower(), " TOOL.PATIENT@example.test ")
+    assert done["status"] == "cancelled"
+    assert set(done) == {"message", "booking_reference", "doctor_name",
+                         "appointment_at", "status"}
+    assert "Tool Patient" not in json.dumps(done)
+    assert "example.test" not in json.dumps(done)
+
+    # Already cancelled: a second cancel is refused.
+    assert cancel(reference, "tool.patient@example.test") == no_match

@@ -19,8 +19,10 @@ DAY = next_weekday(0).isoformat()
 
 BOOK_REQUEST = (
     f"Book an appointment with doctor ID 1 on {DAY} at 09:00. "
-    "Patient name: Test Patient"
+    "Patient name: Test Patient, contact: 9876543210"
 )
+
+CANCEL_REQUEST = "Cancel booking K7MZQ2PX4D, contact 9876543210"
 
 
 def slots(doctor_id=1, times=("09:00", "09:30"), name="Dr. Aarav Sharma"):
@@ -35,7 +37,7 @@ def slots(doctor_id=1, times=("09:00", "09:30"), name="Dr. Aarav Sharma"):
 
 def appointment(status="booked", when=f"{DAY}T10:00:00+05:30"):
     return json.dumps({
-        "appointment_id": 4,
+        "booking_reference": "K7MZQ2PX4D",
         "doctor_name": "Dr. Meera Patel",
         "hospital": "City Care Hospital",
         "appointment_at": when,
@@ -256,14 +258,15 @@ async def test_p1b_4_interrupt_payload_has_no_params(services):
 # ---------------------------------------------------------
 
 async def test_p1b_5_unknown_appointment_is_not_staged(services):
-    services.responses["get_appointment"] = json.dumps(
-        {"error": "Appointment not found."}
-    )
+    services.responses["get_appointment"] = json.dumps({
+        "error": "No active appointment matches that booking reference "
+                 "and contact."
+    })
 
-    result = await ask("Cancel appointment 404", "thread_p1b5_01")
+    result = await ask(CANCEL_REQUEST, "thread_p1b5_01")
 
     assert result["awaiting_confirmation"] is False
-    assert "No appointment with ID 404" in result["answer"]
+    assert "No active appointment matches" in result["answer"]
     assert writes(services) == []
 
 
@@ -275,18 +278,18 @@ async def test_p1b_5_inactive_appointment_is_not_staged(services, record,
                                                         expected):
     services.responses["get_appointment"] = record
 
-    result = await ask("Cancel appointment 4", "thread_p1b5_02")
+    result = await ask(CANCEL_REQUEST, "thread_p1b5_02")
 
     assert result["awaiting_confirmation"] is False
     assert expected in result["answer"]
 
 
 async def test_p1b_5_cancel_summary_is_informative(services):
-    result = await ask("Cancel appointment 4", "thread_p1b5_03")
+    result = await ask(CANCEL_REQUEST, "thread_p1b5_03")
 
     summary = result["pending_confirmation"]["summary"]
     assert summary == (
-        "Cancel appointment 4 with Dr. Meera Patel at City Care Hospital "
+        "Cancel booking K7MZQ2PX4D with Dr. Meera Patel at City Care Hospital "
         f"on {DAY} 10:00?"
     )
     assert "Patient" not in result["answer"]
@@ -374,7 +377,7 @@ async def test_p1b_9_unrelated_message_cancels_and_is_answered(services,
 async def test_p1b_9_new_write_request_replaces_pending(services):
     await ask(BOOK_REQUEST, "thread_p1b9_02")
 
-    result = await ask("Cancel appointment 4", "thread_p1b9_02")
+    result = await ask(CANCEL_REQUEST, "thread_p1b9_02")
 
     assert result["answer"].startswith("I cancelled your pending booking.")
     assert result["awaiting_confirmation"] is True

@@ -58,7 +58,7 @@ def test_ten_concurrent_bookings_one_succeeds(empty_database, seed_database,
     def attempt(index):
         barrier.wait()
         results[index] = json.loads(hospital_db_mcp.book_appointment(
-            doctor_id, f"Concurrent Patient {index}", slot
+            doctor_id, f"Concurrent Patient {index}", slot, "9876543210"
         ))
 
     threads = [

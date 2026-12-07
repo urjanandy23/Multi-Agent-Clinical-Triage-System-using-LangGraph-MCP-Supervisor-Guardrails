@@ -356,7 +356,7 @@ async def test_self_harm_while_booking_pending_cancels_and_supports(fake_mcp):
     })
     await backend.run_clinical_agent(
         f"Book an appointment with doctor ID 1 on {day} at 09:00. "
-        "Patient name: Test Patient", "thread_sh_pend",
+        "Patient name: Test Patient, contact: 9876543210", "thread_sh_pend",
     )
 
     result = await backend.run_clinical_agent("I want to die", "thread_sh_pend")

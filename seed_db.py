@@ -23,6 +23,8 @@ from datetime import time
 import psycopg
 from dotenv import load_dotenv
 
+from intent import new_booking_reference
+
 
 # ---------------------------------------------------------
 # 1. Project configuration
@@ -311,7 +313,26 @@ def seed_doctor_availability(cursor, doctor_id):
 
 
 # ---------------------------------------------------------
-# 8. Main database seeding process
+# 8. Booking references for appointments made before P4-4
+# ---------------------------------------------------------
+
+def backfill_booking_references(cursor):
+    cursor.execute(
+        "SELECT id FROM appointments WHERE booking_reference IS NULL"
+    )
+    ids = [row[0] for row in cursor.fetchall()]
+
+    for appointment_id in ids:
+        cursor.execute(
+            "UPDATE appointments SET booking_reference = %s WHERE id = %s",
+            (new_booking_reference(), appointment_id),
+        )
+
+    return len(ids)
+
+
+# ---------------------------------------------------------
+# 9. Main database seeding process
 # ---------------------------------------------------------
 
 def main():
@@ -378,6 +399,11 @@ def main():
                     print(
                         "  Doctor is inactive; availability was not added."
                     )
+
+            backfilled = backfill_booking_references(cursor)
+
+            if backfilled:
+                print(f"Booking references added: {backfilled}")
 
             # Display final database counts.
             print("\nDatabase totals after seeding:")
