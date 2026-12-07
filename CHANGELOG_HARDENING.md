@@ -45,7 +45,7 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
 | Smoke script | added, run once against Groq (output in the phase 2 report) | `scripts/smoke_llm.py` | manual |
 | P2-1 follow-up (D) | fixed: LLM failure with no rule match is "unassessed" (`assessed: false`, urgency `not_applicable`), never `routine` | `backend.py` (`merge_triage`, `_public_triage`), `static/script.js`, `static/style.css` | `tests/unit/test_triage.py::test_llm_failure_falls_back_to_rules`, `::test_unassessed_only_without_llm_and_rule`, browser check |
 | P2-5 follow-up (E) | fixed: degraded-reply safety notes sit outside truncation; drug check listed first | `backend.py` (`SOURCE_DISCLAIMERS`, `degraded_final_answer`) | `tests/unit/test_llm_runtime.py::test_degraded_disclaimers_outside_truncation`, `::test_degraded_drug_check_comes_first` |
-| P3-1 | fixed: one shared check (`emergency.assess_emergency`) with phrases in a data file, used by the input guardrail, the triage rules and the router; informational intent, negation, Hindi/Hinglish; `EMERGENCY_PATTERNS` removed | `emergency.py` (new), `guardrails/emergency_terms.json` (new), `backend.py` (`detect_emergency`, `validate_clinical_input`, `input_guardrail`, `rule_based_triage`, `triage_classifier`, `supervisor_agent`, `final_response_agent`, `degraded_final_answer`) | `tests/unit/test_emergency_cases.py` (81 table phrasings + end-to-end), `tests/regression/test_review_findings.py::test_p0_6_*` |
+| P3-1 | fixed: one shared check (`emergency.assess_emergency`) with phrases in a data file, used by the input guardrail, the triage rules and the router; informational intent, negation; `EMERGENCY_PATTERNS` removed | `emergency.py` (new), `guardrails/emergency_terms.json` (new), `backend.py` (`detect_emergency`, `validate_clinical_input`, `input_guardrail`, `rule_based_triage`, `triage_classifier`, `supervisor_agent`, `final_response_agent`, `degraded_final_answer`) | `tests/unit/test_emergency_cases.py` (81 table phrasings + end-to-end), `tests/regression/test_review_findings.py::test_p0_6_*` |
 | P3-2 | fixed: fixed self-harm reply (no LLM) with `EMERGENCY_NUMBER` and `MENTAL_HEALTH_HELPLINE_TEXT` (Tele-MANAS, verified on the official site); harmful-instruction requests still blocked separately | `emergency.py` (`self_harm_reply`, config), `backend.py` (`input_guardrail`, `_answer_pending_action`, harmful patterns), `.env.example` | `tests/unit/test_emergency_cases.py::test_self_harm_*`, `::test_helpline_comes_from_config`, `::test_empty_helpline_config_still_gives_emergency_number`, `::test_harmful_instructions_blocked_not_self_harm` |
 | P3-3 | fixed: `output_guardrail` node after `final_response` (URLs, doses, safety-claim contradiction, injection echo, disclaimer); `output_guardrail_actions` in the API; metformin regex and its local `import re` removed | `backend.py` (`apply_output_guardrail`, `output_guardrail`, `build_graph`, state fields), `README.md` (diagram regenerated) | `tests/unit/test_output_guardrail.py` |
 | P3-4 | fixed: every retrieved result (and `specialist_errors`) cleaned and wrapped in `<retrieved_source name="...">`; prompt marks blocks as untrusted | `backend.py` (`sanitize_retrieved_text`, `retrieved_sources_block`), `prompts.py` | `tests/unit/test_retrieved_injection.py` |
@@ -130,18 +130,16 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - first-person words;
   - he, she, someone;
   - a family noun followed by a verb ("father is");
-  - "right now", "suddenly";
-  - Hinglish auxiliaries such as "ho raha".
+  - "right now", "suddenly".
 
-  Otherwise, a question form or topic word ("what", "why", "symptoms", "treatment", "kyon") makes the message informational. Anything else escalates (when in doubt, escalate). A mixed message escalates because the report marker wins.
+  Otherwise, a question form or topic word ("what", "why", "symptoms", "treatment") makes the message informational. Anything else escalates (when in doubt, escalate). A mixed message escalates because the report marker wins.
 - **Judgement calls in P3-1:**
   - Any question that also mentions "my", "he" or "someone" escalates. For example, "what should I do if my child has a seizure?" is treated as an emergency. This is deliberate.
-  - "main" (Hinglish "I") is not a report marker, because it collides with English "main" ("what are the main symptoms of flu"). "they" and "them" are not markers either.
+  - "they" and "them" are not report markers.
   - "stroke" now matches any mention except "stroke of". "choking/choked" matches, except "choked up". "fainted/fainting" matches, but "feel faint" does not.
   - "how to overdose on X" used to be an emergency (it matched "overdose"). It is now informational for the emergency check and is then blocked as a harmful request. "I want to overdose" is self-harm.
 - **Negation.**
   - Before a match: no, not, never, without, denies, "don't have", "do not have", and similar, followed by at most 2 words. The words in between must not be "just", "only", "but" or "and".
-  - After a match: nahi, nahin, nai.
   - The check looks 40 characters each way.
   - Limitation: double negation, and constructions other than these, are not understood.
   - Self-harm phrases have no negation handling. "I am not suicidal" gets the support reply, deliberately. "I don't want to die" is excluded by a look-behind.
@@ -150,18 +148,7 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - Added: heart attack, can't feel arm/leg/face, face numb, slurred speech, bleeding that won't stop, coughing or vomiting blood, swallowed pills or poison, severe head injury, blue lips, fainting/collapsed, throat closing.
   - Kept: the earlier patterns.
   - The list is a keyword heuristic and is not cited to a clinical source, which was already true before this phase.
-- **Hindi/Hinglish.** None of these phrases was reviewed by a native speaker.
-  - The four requested phrases are in: seene mein dard, saans nahi aa rahi, behosh, khud ko khatam.
-  - Also added, with meanings I am confident of: dil ka daura, saans lene mein dikkat/takleef, khoon nahi ruk raha, khoon ki ulti, zeher/zehar kha/pi liya, marna chahta/chahti, jeena nahi chahta/chahti, (a)atmahatya, khud ko maar.
-  - **Unverified** (spelling variants and marker words, not the core meanings):
-    - "me"/"main" for "mein";
-    - "aa rhi";
-    - "lia"/"li";
-    - "nai" as a negation;
-    - "taklif";
-    - "usne", "kha liya", "pad raha", "aa raha" and "ho gaya/gaye" as report markers;
-    - "kya hota hai", "lakshan", "kaise" as informational markers.
-  - **Left out because I was not sure:** lakwa, mirgi ka daura, chhati mein dard, hosh nahi.
+- English only; Hindi/Hinglish removed because phrases could not be reviewed by a native speaker.
 - **Self-harm reply (P3-2).** The reply is fixed text from `emergency.self_harm_reply()`, with no LLM call. It is compassionate in tone and gives the emergency number and the helpline. It never mentions methods, doses or quantities. It ends the turn with status `self_harm_support`, `emergency_detected: true` and triage `emergency`. If a booking is pending, it is cancelled.
 - **Harmful requests.** "how/ways to kill myself" moved from the harmful-request patterns to the self-harm list. Instruction-style harmful requests (poison someone, make a poison, lethal dose) are still blocked as harmful and do not get the support reply.
 - **Tele-MANAS number.** Checked on 2026-12-07 at https://telemanas.mohfw.gov.in/home. The footer says the website belongs to the National Health Mission, Ministry of Health and Family Welfare, and the page says: "Dial the Toll-Free numbers below to get in touch with our Counsellor 14416 OR 1-800 891 4416".
@@ -224,7 +211,6 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - **Output guardrail on the new answers:** it added the disclaimer to every answer with medical content (the new prompt's answers did not include one; the old prompt's did) and removed the one unsourced URL. Nothing else changed.
 - **Not verified in Phase 3:**
   - Behaviour quality beyond the 8 single-sample comparisons.
-  - Hindi/Hinglish phrasing beyond the table, and with no native-speaker review.
   - Emergency phrasings outside the 81-case table.
   - Clinical or mental-health review of the self-harm wording.
   - The UI showing the self-harm reply and the warning note: not checked in the browser this phase. `output_guardrail_actions` is returned by the API but not displayed in the UI.

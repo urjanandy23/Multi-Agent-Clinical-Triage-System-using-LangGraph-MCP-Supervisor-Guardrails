@@ -26,7 +26,6 @@ CANCEL_VERB = re.compile(r"\bcancel(?:led|ling)?\b")
 CANCEL_NEGATION = re.compile(
     r"\b(?:don'?t|do not|does not|doesn'?t|no need to|not)\s+"
     r"(?:want\s+to\s+|need\s+to\s+)?cancel\b"
-    r"|\bcancel\s+(?:mat|nahi|na)\b"
 )
 CANCEL_INFO = re.compile(
     r"\bcancellation\s+(?:policy|polic(?:y|ies)|rules?|fees?|charges?)\b"

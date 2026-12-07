@@ -1206,8 +1206,7 @@ def merge_triage(
 # --- Gate: skip the LLM only for clearly non-symptom requests ---
 
 FIRST_PERSON = re.compile(
-    r"\b(?:i|i'm|im|i've|ive|me|my|mine|we|our|us|"
-    r"mujhe|mujhko|mera|meri|mere|main|hum|humein|hamein)\b"
+    r"\b(?:i|i'm|im|i've|ive|me|my|mine|we|our|us)\b"
 )
 # Words that suggest someone is describing how they or someone with them
 # feels. Only decides whether to ask the LLM; it is not a clinical rule.
@@ -1218,7 +1217,6 @@ SYMPTOM_CUE = re.compile(
     r"cramp\w*|headache\w*|migraine\w*|diarrh\w*|constipat\w*|breath\w*|"
     r"tired|fatigue\w*|weak\w*|numb\w*|tingl\w*|burn\w*|injur\w*|"
     r"sick|unwell|ill|feel|feels|feeling|felt|symptoms?|suffering|"
-    r"bukhar|dard|khansi|ulti|chakkar|jukam|zukam|"
     r"since|for \d+ (?:hours?|days?|weeks?|months?))\b"
 )
 GENERAL_INFO_QUESTION = re.compile(
@@ -3608,18 +3606,15 @@ async def output_guardrail(state: ClinicalState) -> dict:
 AFFIRMATIVE_REPLY_PATTERN = re.compile(
     r"(?:y|yes|yes please|yes,? i confirm|i confirm|confirm|confirmed|"
     r"yes,? (?:book|cancel)(?: it)?|confirm (?:booking|cancellation|it)|"
-    r"go ahead|proceed|"
-    # Hinglish
-    r"haan|haan ji|ji haan|haan kar do|haan confirm|haan,? book kar do|"
-    r"haan,? cancel kar do)"
+    r"go ahead|proceed)"
 )
 
 # Replies that start like an answer to the question but are not an
 # unconditional yes: declines, hesitations and conditional yeses.
 DECLINE_REPLY_PATTERN = re.compile(
-    r"(?:no|nope|nah|nahi|nahin|na|mat|don'?t|do not|wait|hold on|ruko|"
+    r"(?:no|nope|nah|don'?t|do not|wait|hold on|"
     r"not sure|not now|maybe|later|stop|"
-    r"y|yes|yeah|yep|yup|ok|okay|sure|haan|ha|han|ji|hmm+)\b"
+    r"y|yes|yeah|yep|yup|ok|okay|sure|hmm+)\b"
 )
 
 

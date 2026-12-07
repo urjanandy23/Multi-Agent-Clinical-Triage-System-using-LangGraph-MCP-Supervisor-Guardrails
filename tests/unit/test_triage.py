@@ -44,7 +44,6 @@ def test_gate_skips_clear_non_symptom_requests(text):
     "I have had a headache for three days",
     "My son has a fever and a rash",
     "I feel dizzy when I stand up",
-    "mujhe bukhar hai",
     "hello",
     "stomach hurts after eating",
     # A symptom report wins over a request category.

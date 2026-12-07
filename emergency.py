@@ -31,7 +31,6 @@ RED_FLAGS = {
 }
 SELF_HARM = _phrases(_TERMS["self_harm"])
 NEGATION_BEFORE = re.compile(_TERMS["negation_before"])
-NEGATION_AFTER = re.compile(_TERMS["negation_after"])
 REPORT_MARKERS = [re.compile(p) for p in _TERMS["report_markers"]]
 INFORMATIONAL_MARKERS = [re.compile(p) for p in _TERMS["informational_markers"]]
 
@@ -59,8 +58,7 @@ def normalize(text: str) -> str:
 
 def _negated(text: str, start: int, end: int) -> bool:
     before = text[max(0, start - NEGATION_WINDOW_CHARS):start]
-    after = text[end:end + NEGATION_WINDOW_CHARS]
-    return bool(NEGATION_BEFORE.search(before) or NEGATION_AFTER.search(after))
+    return bool(NEGATION_BEFORE.search(before))
 
 
 def _red_flags(text: str) -> list[str]:

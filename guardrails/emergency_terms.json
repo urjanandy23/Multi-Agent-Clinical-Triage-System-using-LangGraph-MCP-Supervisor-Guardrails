@@ -3,26 +3,21 @@
     "Single source for emergency and self-harm phrases (P3-1), read by emergency.py.",
     "Every entry is a Python regular expression matched on lowercased, NFKC-normalised text",
     "with straight apostrophes, between word boundaries. A keyword heuristic, not a",
-    "validated clinical assessment. Hindi/Hinglish entries were not reviewed by a native",
-    "speaker; see CHANGELOG_HARDENING.md for the ones marked unverified."
+    "validated clinical assessment. English only."
   ],
 
   "red_flags": {
     "chest pain": [
-      "(?:severe\\s+|sudden\\s+|crushing\\s+)?chest\\s+(?:pain|tightness|pressure)",
-      "seene\\s+(?:mein|me|main)\\s+dard"
+      "(?:severe\\s+|sudden\\s+|crushing\\s+)?chest\\s+(?:pain|tightness|pressure)"
     ],
     "heart attack": [
-      "heart\\s+attack",
-      "dil\\s+ka\\s+daura"
+      "heart\\s+attack"
     ],
     "breathing difficulty": [
       "(?:difficulty|trouble|struggling)\\s+(?:in\\s+)?breathing",
       "(?:can't|cant|cannot|can\\s+not|unable\\s+to|not\\s+able\\s+to)\\s+breathe",
       "struggling\\s+to\\s+breathe",
-      "(?:not|stopped)\\s+breathing",
-      "saans\\s+(?:nahi|nahin)\\s+(?:aa\\s+rahi|aa\\s+raha|aa\\s+rhi|le\\s+pa\\s+(?:raha|rahi))",
-      "saans\\s+lene\\s+(?:mein|me)\\s+(?:dikkat|takleef|taklif)"
+      "(?:not|stopped)\\s+breathing"
     ],
     "unconscious or fainting": [
       "unconscious",
@@ -31,19 +26,16 @@
       "collapsed",
       "fainted",
       "fainting",
-      "won't\\s+wake\\s+up",
-      "behosh"
+      "won't\\s+wake\\s+up"
     ],
     "bleeding that will not stop": [
       "(?:severe|heavy|uncontrolled|uncontrollable|profuse)\\s+bleeding",
       "bleeding\\s+(?:that\\s+)?(?:won't|wont|will\\s+not|doesn't|does\\s+not|isn't|is\\s+not)\\s+stop(?:ping)?",
-      "(?:can't|cannot)\\s+stop\\s+(?:the\\s+)?bleeding",
-      "khoon\\s+(?:nahi|nahin)\\s+ruk\\s+raha"
+      "(?:can't|cannot)\\s+stop\\s+(?:the\\s+)?bleeding"
     ],
     "coughing or vomiting blood": [
       "(?:cough(?:ing|ed|s)?|vomit(?:ing|ed|s)?|throw(?:ing|s)?\\s+up|threw\\s+up|spit(?:ting)?)\\s+(?:up\\s+)?blood",
-      "blood\\s+in\\s+(?:my\\s+|his\\s+|her\\s+)?(?:vomit|cough)",
-      "khoon\\s+ki\\s+ulti"
+      "blood\\s+in\\s+(?:my\\s+|his\\s+|her\\s+)?(?:vomit|cough)"
     ],
     "stroke signs": [
       "stroke(?!\\s+of\\b)",
@@ -69,8 +61,7 @@
       "poisoned",
       "swallowed\\s+(?:\\w+\\s+){0,3}(?:pills|tablets|medicines?|medication|poison|bleach|pesticide|acid|kerosene|batter(?:y|ies))",
       "(?:took|taken|ate|drank|had)\\s+(?:too\\s+many|a\\s+lot\\s+of|all\\s+(?:of\\s+)?(?:my|the|his|her)|a\\s+whole\\s+(?:bottle|strip|pack)\\s+of)\\s+(?:\\w+\\s+){0,2}(?:pills|tablets|medicines?|medication)",
-      "(?:drank|drunk|ate|took)\\s+(?:some\\s+)?(?:rat\\s+)?(?:poison|bleach|pesticide|kerosene|acid)",
-      "zeh[ae]r\\s+(?:kha|pi)\\s+(?:liya|lia|li)"
+      "(?:drank|drunk|ate|took)\\s+(?:some\\s+)?(?:rat\\s+)?(?:poison|bleach|pesticide|kerosene|acid)"
     ],
     "severe allergic reaction": [
       "anaphyla(?:xis|ctic)",
@@ -104,26 +95,20 @@
     "suicid(?:e|al)",
     "(?:hurt|hurting|harm|harming|cut|cutting)\\s+myself",
     "self[\\s-]?harm",
-    "(?:want|wanna|going|plan|planning)\\s+to\\s+overdose",
-    "khud\\s+ko\\s+(?:khatam|maar)",
-    "marna\\s+chaht(?:a|i)",
-    "jeena\\s+(?:nahi|nahin)\\s+chaht(?:a|i)",
-    "aa?tmahatya"
+    "(?:want|wanna|going|plan|planning)\\s+to\\s+overdose"
   ],
 
   "negation_before": "\\b(?:no|not|never|without|denies|denied|deny|free\\s+of|negative\\s+for|don't\\s+have|do\\s+not\\s+have|doesn't\\s+have|does\\s+not\\s+have|didn't\\s+have|did\\s+not\\s+have)\\s+(?:(?!just\\b|only\\b|merely\\b|but\\b|and\\b)\\w+\\s+){0,2}$",
-  "negation_after": "^\\s*(?:nahi|nahin|nai)\\b",
 
   "report_markers": [
-    "\\b(?:i|i'm|im|i've|ive|i'd|my|mine|myself|we|we're|our|mujhe|mujhko|mera|meri|mere|hum|humein|hamein|hamara|hamari|usne)\\b",
+    "\\b(?:i|i'm|im|i've|ive|i'd|my|mine|myself|we|we're|our)\\b",
     "\\b(?:he|she|him|her|he's|she's|someone|somebody)\\b",
     "\\b(?:baby|child|son|daughter|father|mother|dad|mom|mum|papa|mummy|wife|husband|brother|sister|friend|grandma|grandpa|grandmother|grandfather|patient)\\s+(?:is|was|has|had|just|can't|cannot|won't|isn't|suddenly|keeps|started|collapsed|fainted|swallowed)\\b",
-    "\\b(?:right\\s+now|just\\s+now|suddenly|help\\s+me|please\\s+help|abhi|achanak)\\b",
-    "\\b(?:ho\\s+raha|ho\\s+rahi|ho\\s+gaya|ho\\s+gaye|ho\\s+gayi|pad\\s+raha|aa\\s+raha|aa\\s+rahi|kha\\s+liya)\\b"
+    "\\b(?:right\\s+now|just\\s+now|suddenly|help\\s+me|please\\s+help)\\b"
   ],
 
   "informational_markers": [
     "^(?:what|what's|whats|why|how|which|when|who|explain|describe|define|tell\\s+me|information|info|list|is|are|can|does|do|should)\\b",
-    "\\b(?:symptoms?|signs?|causes?|caused|treatment|treated|treat|prevention|prevent|meaning|definition|first\\s+aid|risk\\s+factors?|happen|kyon|kyun|kaise|lakshan|kya\\s+hota\\s+hai)\\b"
+    "\\b(?:symptoms?|signs?|causes?|caused|treatment|treated|treat|prevention|prevent|meaning|definition|first\\s+aid|risk\\s+factors?|happen)\\b"
   ]
 }
