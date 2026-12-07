@@ -528,3 +528,22 @@ A read-only audit against a 25-point checklist (no change during the audit) foun
 - **Output guardrail:** a known medicine name that is neither in the sources nor in the question is removed (`removed_unsourced_medicine`). Temperatures were not added: one more unit in the dose pattern would also remove the user's own temperature when it is echoed back ("103" -> "103 °F") and label it a dose.
 - **Triage rationale:** the schema description asks for one sentence restating only the reported symptoms and duration, with no statement about what is safe or manageable at home. A schema cannot enforce this; it is a prompt instruction.
 - **ICD codes:** not changed. Searching the live WHO API for the code alone (`5A11`, `CA23`, `8A80.Z`) returns unrelated entries (README limitation).
+
+### Answer-quality round 2
+- **openFDA salt forms:** `base_ingredient` drops trailing salt and hydrate words ("METFORMIN HYDROCHLORIDE" -> "metformin"; never the first word, so "potassium chloride" stays). Combinations are still labelled `COMBINATION PRODUCT`. Checked against the real openFDA API: metformin, amlodipine, atorvastatin and sertraline now get single-ingredient label text. The per-field cut went from 1200 to 1500 characters, which brings in the metformin alcohol interaction; "Can I drink alcohol while taking metformin?" now answers from it.
+- **Links:** `_url_key` ignores the query string, fragment, trailing punctuation and `】`. Before, 3 of 4 real MedlinePlus links in a reproduction became "[link removed]". prompts.py asks for `[Title](url)` citations, not `【】`.
+- **Temperatures:** a number with °C, °F or "degrees" is replaced unless the number is in the sources or the question (`removed_unsourced_temperature`).
+- **Slots without a date:** a doctor without a date gets the fixed reply "Which date would you like? Please give it as YYYY-MM-DD." with no LLM call. "Dr. Meera Patel's slots next Monday" is detected as a slot request.
+- **ICD codes:** a code in the question ("5A11") is looked up with the WHO `codeinfo` endpoint (new `get_icd11_code_info` tool) and then fetched as an entity. `get_icd11_entity` accepts release URIs, still from id.who.int only. `.env.example` uses `WHO_ICD_RELEASE=2025-01`, because the live API returns 404 for `2025`. An unknown code falls back to the search.
+- **Not changed:**
+  - keeping the top search result for one-word searches was tried and reverted: it kept Common Cold for "mild headache and a runny nose" but added Lyme Disease to "How is hypertension treated?" through the search for "treated" (README limitation kept);
+  - `temperature=0` was already set in `mcp_client.get_llm`.
+- **Live recheck** (real Groq, real APIs, `hospital_db_test`, 20 s pacing): 14 of 18 passed, 42 Groq calls, no failed calls. The fails were the screenshot question (both runs) and sym1 and sym3 (unsourced advice, citation format, Common Cold dropped). This is a small hand-built check, not a measure of accuracy.
+- **Tests:**
+  - `test_retrieved_injection.py`: `test_fda_salt_form_label_is_matched`, `test_fda_field_keeps_a_warning_just_past_1200_chars`;
+  - `test_output_guardrail.py`: `test_real_source_link_is_kept_with_or_without_query_and_brackets`, `test_temperature_must_be_in_sources_or_question`;
+  - `test_prompts.py`: `test_citation_format_rule`;
+  - `test_router.py`: `test_slots_without_a_date_ask_for_it_without_the_llm`, `test_icd_code_question_looks_up_the_code`, `test_unknown_icd_code_falls_back_to_search`;
+  - `test_mcp_server_errors.py`: `test_icd_entity_accepts_a_release_uri_on_id_who_int_only`, `test_icd_code_info_checks_the_code_shape`;
+  - `test_intent.py`: one new slot phrasing.
+

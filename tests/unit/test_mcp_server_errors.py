@@ -190,3 +190,31 @@ def test_hospital_db_connection_has_a_timeout(monkeypatch):
     hospital_db_mcp.get_connection()
 
     assert seen == {"connect_timeout": 5}
+
+
+def test_icd_entity_accepts_a_release_uri_on_id_who_int_only(monkeypatch):
+    seen = []
+    monkeypatch.setattr(who_icd_mcp_server, "who_get",
+                        lambda url, params=None: seen.append(url) or {"code": "5A11"})
+
+    ok = json.loads(who_icd_mcp_server.get_icd11_entity(
+        "http://id.who.int/icd/release/11/2025-01/mms/119724091"))
+    bad = json.loads(who_icd_mcp_server.get_icd11_entity(
+        "http://evil.example/icd/release/11/2025-01/mms/119724091"))
+
+    assert ok["entity"]["code"] == "5A11"
+    assert seen == ["https://id.who.int/icd/release/11/2025-01/mms/119724091"]
+    assert "error" in bad
+
+
+def test_icd_code_info_checks_the_code_shape(monkeypatch):
+    seen = []
+    monkeypatch.setattr(who_icd_mcp_server, "who_get",
+                        lambda url, params=None: seen.append(url) or {})
+
+    who_icd_mcp_server.get_icd11_code_info("5a11")
+    reply = json.loads(who_icd_mcp_server.get_icd11_code_info("../x"))
+
+    assert seen == [f"https://id.who.int/icd/release/11/"
+                    f"{who_icd_mcp_server.RELEASE}/mms/codeinfo/5A11"]
+    assert "error" in reply

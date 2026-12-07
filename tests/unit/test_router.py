@@ -207,3 +207,49 @@ def test_known_medicine_name_found_in_any_phrasing(text, name):
 
 def test_unknown_word_is_not_taken_as_a_medicine():
     assert backend.extract_medication_name("Is walking safe in pregnancy?") == ""
+
+
+async def test_slots_without_a_date_ask_for_it_without_the_llm(fake_llm, fake_mcp):
+    fake_mcp.responses["search_doctors"] = json.dumps([{
+        "doctor_id": 1, "doctor_name": "Dr. Meera Patel",
+        "specialization": "Cardiologist", "hospital": "City Care Hospital",
+        "city": "Bhopal", "department": "Cardiology",
+        "consultation_fee": "800.00"}])
+    fake_llm.structured["RouterDecision"] = decision("hospital_agent")
+
+    result = await backend.run_clinical_agent(
+        "Show me Dr. Meera Patel's slots next Monday", "thread_slots_nodate")
+
+    assert result["answer"] == backend.SLOT_DATE_MESSAGE
+    assert not any(ch.isdigit() for ch in result["answer"].replace("YYYY-MM-DD", ""))
+    assert fake_llm.prompts == []
+    assert not fake_mcp.called("find_available_slots")
+
+
+async def test_icd_code_question_looks_up_the_code(fake_mcp):
+    stem = "http://id.who.int/icd/release/11/2025-01/mms/119724091"
+    fake_mcp.responses["get_icd11_code_info"] = json.dumps(
+        {"code": "5A11", "stemId": stem})
+    fake_mcp.responses["get_icd11_entity"] = json.dumps({
+        "source": "WHO ICD-11",
+        "entity": {"code": "5A11",
+                   "title": {"@value": "Type 2 diabetes mellitus"}}})
+
+    out = await backend.icd_information_agent(
+        {"normalized_input": "What does ICD-11 code 5A11 mean?"})
+
+    assert "Type 2 diabetes mellitus" in out["icd_information_result"]
+    assert fake_mcp.calls[0][2] == {"code": "5A11"}
+    assert fake_mcp.calls[1][2] == {"entity_uri": stem}
+    assert not fake_mcp.called("search_icd11")
+
+
+async def test_unknown_icd_code_falls_back_to_search(fake_mcp):
+    fake_mcp.responses["get_icd11_code_info"] = json.dumps(
+        {"error": "WHO ICD API request failed (HTTP 404)."})
+    fake_mcp.responses["search_icd11"] = json.dumps({"destinationEntities": []})
+
+    await backend.icd_information_agent(
+        {"normalized_input": "What does ICD-11 code ZZ99 mean?"})
+
+    assert fake_mcp.called("search_icd11")

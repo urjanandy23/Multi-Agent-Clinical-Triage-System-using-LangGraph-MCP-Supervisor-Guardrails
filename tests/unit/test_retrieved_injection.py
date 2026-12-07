@@ -321,3 +321,47 @@ async def test_long_fda_label_does_not_push_out_medlineplus(fake_mcp):
     assert "used to treat high blood pressure" in block
     assert "with or without food" in block
 
+
+
+@pytest.mark.parametrize("name, substances, match_type", [
+    ("metformin", ["METFORMIN HYDROCHLORIDE"], "SINGLE-INGREDIENT PRODUCT"),
+    ("atorvastatin", ["ATORVASTATIN CALCIUM TRIHYDRATE"],
+     "SINGLE-INGREDIENT PRODUCT"),
+    ("potassium chloride", ["POTASSIUM CHLORIDE"], "SINGLE-INGREDIENT PRODUCT"),
+    ("ibuprofen", ["IBUPROFEN", "FAMOTIDINE"], "COMBINATION PRODUCT"),
+    ("metformin", ["SITAGLIPTIN", "METFORMIN HYDROCHLORIDE"],
+     "COMBINATION PRODUCT"),
+])
+async def test_fda_salt_form_label_is_matched(fake_mcp, name, substances,
+                                              match_type):
+    fake_mcp.responses["get_rxnorm_drug_details"] = json.dumps({
+        "status": "verified", "ingredients": [{"rxcui": "1", "name": name}]})
+    fake_mcp.responses["search_fda_drug_labels"] = json.dumps({
+        "total_matches": 1, "returned_count": 1, "results": [{
+            "substance_name": substances,
+            "warnings": ["LABEL_TEXT_7731"]}]})
+    fake_mcp.responses["get_medlineplus_drug_details"] = json.dumps({})
+
+    out = await backend.medication_information_agent(
+        {"normalized_input": f"What are the warnings for {name}?"})
+    text = out["medication_info_result"]
+
+    assert f"FDA label record 1 — {match_type}" in text
+    assert "LABEL_TEXT_7731" in text
+
+
+async def test_fda_field_keeps_a_warning_just_past_1200_chars(fake_mcp):
+    fake_mcp.responses["get_rxnorm_drug_details"] = json.dumps({
+        "status": "verified",
+        "ingredients": [{"rxcui": "6809", "name": "metformin"}]})
+    fake_mcp.responses["search_fda_drug_labels"] = json.dumps({
+        "total_matches": 1, "returned_count": 1, "results": [{
+            "substance_name": ["METFORMIN HYDROCHLORIDE"],
+            "drug_interactions": ["x" * 1237 + " Alcohol is known to "
+                                  "potentiate the effect of metformin."]}]})
+    fake_mcp.responses["get_medlineplus_drug_details"] = json.dumps({})
+
+    out = await backend.medication_information_agent(
+        {"normalized_input": "Can I drink alcohol while taking metformin?"})
+
+    assert "Alcohol is known to potentiate" in out["medication_info_result"]

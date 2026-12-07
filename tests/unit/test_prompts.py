@@ -60,3 +60,8 @@ def test_ask_instead_of_guessing_rule():
             "or examples.") in prompts.FINAL_RULES
     assert ("Do not name medicines, doses, temperatures or thresholds that "
             "are not in the retrieved sources.") in prompts.FINAL_RULES
+
+
+def test_citation_format_rule():
+    assert ("Cite sources as plain markdown links [Title](url), not with 【】."
+            in prompts.FINAL_RULES)

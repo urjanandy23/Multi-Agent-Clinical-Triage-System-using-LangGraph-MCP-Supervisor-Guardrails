@@ -266,3 +266,43 @@ def test_medicine_not_in_sources_or_question_is_removed():
     assert "ibuprofen" in text and "warfarin" in text
     assert "aspirin" not in text
     assert "removed_unsourced_medicine" in actions
+
+
+def test_real_source_link_is_kept_with_or_without_query_and_brackets():
+    url = ("https://medlineplus.gov/druginfo/meds/a692051.html"
+           "?utm_source=mplusconnect&utm_medium=service")
+    answer = (
+        f"See [Lisinopril]({url}).\n"
+        "See [Lisinopril](https://medlineplus.gov/druginfo/meds/a692051.html).\n"
+        "【MedlinePlus.gov, https://medlineplus.gov/druginfo/meds/a692051.html】\n"
+        "Also https://medlineplus.gov/druginfo/meds/a692051.html#side-effects.\n"
+        "Not https://evil.example/a692051.html."
+    )
+
+    text, actions = guard(answer, medication_info_result=f"- Source: {url}")
+
+    assert text.count("a692051.html") == 4
+    assert "evil.example" not in text
+    assert text.count("[link removed]") == 1
+
+
+FEVER_SOURCE = json.dumps({"results": [{
+    "title": "Fever", "summary": "A normal temperature is about 98.6 °F (37 °C)."}]})
+
+
+@pytest.mark.parametrize("answer, kept, removed", [
+    ("Your fever of 103 °F needs care.", ["103 °F"], []),
+    ("103 °F is about ≈39.4 °C.", ["103 °F"], ["39.4"]),
+    ("Seek care above 102 °F (38.9 °C).", [], ["102", "38.9"]),
+    ("Normal is 98.6 °F (37 °C), not 40 degrees Celsius.",
+     ["98.6 °F", "37 °C"], ["40 degrees"]),
+])
+def test_temperature_must_be_in_sources_or_question(answer, kept, removed):
+    text, actions = guard(answer, user_input="I have had a fever of 103 for three days",
+                          health_information_result=FEVER_SOURCE)
+
+    for value in kept:
+        assert value in text
+    for value in removed:
+        assert value not in text
+    assert ("removed_unsourced_temperature" in actions) == bool(removed)

@@ -45,6 +45,7 @@ CASES = [
     ("check slots for Dr. Meera", "slots"),
     ("any free slots tomorrow?", "slots"),
     ("What is the availability of Dr. Meera Patel?", "slots"),
+    ("Show me Dr. Meera Patel's slots next Monday", "slots"),
     # none
     ("Find hospitals in Bhopal", "none"),
     ("Find a cardiologist", "none"),

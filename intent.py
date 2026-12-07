@@ -49,6 +49,7 @@ SCHEDULE_NOUN = re.compile(
 SLOTS = re.compile(
     r"\b(?:available|free|open|check)\s+slots?\b"
     r"|\bslots?\s+(?:available|free|open)\b"
+    r"|'s\s+slots?\b"
     r"|\bavailability\b"
 )
 

@@ -909,6 +909,27 @@ def known_medicine_names() -> frozenset[str]:
     return frozenset(names)
 
 
+# Salt and hydrate words that FDA substance names add after the ingredient
+# ("METFORMIN HYDROCHLORIDE", "ATORVASTATIN CALCIUM TRIHYDRATE").
+SALT_WORDS = frozenset({
+    "hydrochloride", "hydrobromide", "besylate", "mesylate", "maleate",
+    "fumarate", "succinate", "tartrate", "citrate", "phosphate", "sulfate",
+    "acetate", "sodium", "potassium", "calcium", "magnesium", "hyclate",
+    "monohydrate", "dihydrate", "trihydrate",
+})
+
+
+def base_ingredient(name: str) -> str:
+    """Drop trailing salt words; never the first word ("potassium chloride")."""
+
+    words = name.lower().split()
+
+    while len(words) > 1 and words[-1] in SALT_WORDS:
+        words.pop()
+
+    return " ".join(words)
+
+
 @lru_cache(maxsize=1)
 def known_medicine_pattern() -> re.Pattern:
     """Any known medicine name as a whole word; longer names first."""
@@ -1928,6 +1949,9 @@ async def prepare_cancellation(state: ClinicalState, text: str) -> dict:
     )
 
 
+SLOT_DATE_MESSAGE = "Which date would you like? Please give it as YYYY-MM-DD."
+
+
 async def find_slots(text: str) -> dict:
     """Read-only slot search; the doctor may be named or given by ID."""
 
@@ -1936,6 +1960,10 @@ async def find_slots(text: str) -> dict:
 
     if doctor_message:
         return awaiting_details_result(doctor_message)
+
+    # Fixed question, so the model never offers an example date.
+    if doctor and not date_match:
+        return awaiting_details_result(SLOT_DATE_MESSAGE)
 
     if not doctor or not date_match:
         return {
@@ -2540,13 +2568,12 @@ async def medication_information_agent(
                     continue
 
                 normalized_substances = {
-                    normalize_ingredient_name(name)
+                    normalize_ingredient_name(base_ingredient(name))
                     for name in clean_substances
                 }
 
-                # Exact normalized name comparison.
-                # Do not use substring matching or assume that
-                # different salt forms are chemically equivalent.
+                # Exact normalized name comparison after dropping salt
+                # words; no substring matching.
                 if requested_normalized not in normalized_substances:
                     continue
 
@@ -2645,7 +2672,7 @@ async def medication_information_agent(
                             sections.append(f"{heading}:")
 
                             for value in clean_values[:2]:
-                                sections.append("- " + value[:1200])
+                                sections.append("- " + value[:1500])
 
                     if match_type == "COMBINATION PRODUCT":
                         sections.append(
@@ -2660,8 +2687,9 @@ async def medication_information_agent(
                 "\nFDA INGREDIENT-MATCHING LIMITATION\n"
                 "Ingredient matching uses exact normalized text "
                 "comparison against the FDA structured substance names. "
-                "It does not establish chemical equivalence between "
-                "different names, salts, or formulations. Records that "
+                "A salt form (for example metformin hydrochloride) is "
+                "matched to its base ingredient; this does not establish "
+                "equivalence between formulations. Records that "
                 "cannot be verified from structured ingredient data "
                 "are not classified as confirmed matches."
             )
@@ -3053,10 +3081,35 @@ async def health_information_agent(state: ClinicalState) -> dict:
 
 
 
+ICD_CODE_PATTERN = re.compile(
+    r"\b[0-9A-Z][A-Z][0-9][0-9A-Z](?:\.[0-9A-Z]{1,2})?\b", re.IGNORECASE
+)
+
+
 async def icd_information_agent(state: ClinicalState) -> dict:
     """Search the WHO ICD-11 classification service."""
 
     text = state.get("normalized_input", "").strip()
+
+    # A code ("5A11"): look it up directly; WHO search is text-only.
+    code = ICD_CODE_PATTERN.search(text)
+
+    if code:
+        info = parse_tool_json(await call_mcp_tool(
+            "who_icd", "get_icd11_code_info", {"code": code.group(0).upper()}
+        ))
+
+        if isinstance(info, dict) and info.get("stemId"):
+            result = await call_mcp_tool(
+                "who_icd", "get_icd11_entity", {"entity_uri": info["stemId"]}
+            )
+            return {
+                "icd_information_result": result,
+                "specialist_errors": (
+                    ["WHO ICD-11 service: " + result]
+                    if is_service_error(result) else []
+                ),
+            }
 
     search_term = re.sub(
         r"\b(icd-?11|icd|code|classification|diagnosis)\b",
@@ -3565,6 +3618,10 @@ DOSE_PATTERN = re.compile(
     r"(?:a\s+|per\s+|each\s+)?(?:daily|day)\b",
     re.IGNORECASE,
 )
+TEMPERATURE_PATTERN = re.compile(
+    r"(\d+(?:[.,]\d+)?)\s*(?:°\s*[cf]\b|degrees?(?:\s+(?:celsius|fahrenheit))?)",
+    re.IGNORECASE,
+)
 URL_PATTERN = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]\"'`]+",
                          re.IGNORECASE)
 MARKDOWN_LINK_PATTERN = re.compile(
@@ -3591,7 +3648,9 @@ def _compact(text: str) -> str:
 
 
 def _url_key(url: str) -> str:
-    url = url.rstrip(".,;:!?").lower()
+    # Same page with or without its query string, fragment or a trailing
+    # bracket ("...a692051.html】" or "...?utm_source=...").
+    url = re.split(r"[?#]", url)[0].rstrip(".,;:!?】").lower()
     url = re.sub(r"^https?://", "", url)
     return url.removeprefix("www.").rstrip("/")
 
@@ -3654,6 +3713,16 @@ def apply_output_guardrail(answer: str, state: dict) -> tuple[str, list[str]]:
         return "[medicine not shown: not in the retrieved sources]"
 
     answer = known_medicine_pattern().sub(medicine, answer)
+
+    # 3c. Temperatures: the number must be in the sources or the question.
+    def temperature(match):
+        if re.search(rf"(?<![\d.]){re.escape(match.group(1))}(?![\d])",
+                     allowed):
+            return match.group(0)
+        actions.append("removed_unsourced_temperature")
+        return "[temperature not shown: not in the retrieved sources]"
+
+    answer = TEMPERATURE_PATTERN.sub(temperature, answer)
 
     # 4. A "safe" claim never stands against the deterministic drug check.
     drug_result = stringify_result(state.get("drug_safety_result") or "")

@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from urllib.parse import urlparse
 
 import requests
@@ -150,6 +151,20 @@ def search_icd11(search_term: str):
 
 
 @mcp.tool()
+def get_icd11_code_info(code: str):
+    """Find the ICD-11 MMS entity (stemId) for a code such as 5A11."""
+
+    code = code.strip().upper()
+
+    if not re.fullmatch(r"[0-9A-Z]{4}(?:\.[0-9A-Z]{1,2})?", code):
+        return to_json({"error": "Not an ICD-11 code."})
+
+    return to_json(
+        who_get(f"{API_BASE}/icd/release/11/{RELEASE}/mms/codeinfo/{code}")
+    )
+
+
+@mcp.tool()
 def get_icd11_entity(entity_uri: str):
     """Retrieve a WHO ICD-11 entity using its URI from a search result."""
 
@@ -160,19 +175,21 @@ def get_icd11_entity(entity_uri: str):
 
     parsed = urlparse(uri)
 
-    if parsed.scheme != "https" or parsed.netloc != "id.who.int":
+    # codeinfo returns stemIds as http://id.who.int/...; they are fetched
+    # over HTTPS. Only id.who.int is accepted.
+    if parsed.scheme not in ("http", "https") or parsed.netloc != "id.who.int":
         return to_json({
             "error": (
-                "Only HTTPS entity URLs from id.who.int are accepted."
+                "Only entity URLs from id.who.int are accepted."
             )
         })
 
-    if not parsed.path.startswith("/icd/entity/"):
+    if not parsed.path.startswith(("/icd/entity/", "/icd/release/11/")):
         return to_json({
             "error": "The URI is not a supported ICD entity URL."
         })
 
-    data = who_get(uri)
+    data = who_get(f"{API_BASE}{parsed.path}")
 
     if "error" in data:
         return to_json(data)
