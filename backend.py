@@ -12,6 +12,8 @@ import html
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal, TypedDict
 
 import groq
@@ -847,46 +849,84 @@ AGENT_KEYWORDS = {
 }
 
 
+# Words that follow "take X with ..." but are not medicines (P0-4).
+NON_DRUG_WORDS = frozenset({
+    "food", "foods", "water", "milk", "juice", "meal", "meals", "coffee",
+    "tea", "breakfast", "lunch", "dinner", "it", "them", "this", "that",
+})
+
+# Common medicine names accepted without an RxNorm lookup. RxNorm uses
+# US names, so "paracetamol" would not validate there.
+COMMON_MEDICINES = frozenset({
+    "paracetamol", "acetaminophen", "ibuprofen", "aspirin", "metformin",
+    "amoxicillin", "omeprazole", "cetirizine", "warfarin",
+})
+
+
+@lru_cache(maxsize=1)
+def known_medicine_names() -> frozenset[str]:
+    """COMMON_MEDICINES plus every name in the local interaction dataset."""
+
+    path = Path(__file__).resolve().parent / "data" / "drug_interactions.json"
+    names = set(COMMON_MEDICINES)
+
+    try:
+        with path.open(encoding="utf-8") as file:
+            for item in json.load(file).get("interactions", []):
+                names.update(
+                    str(item[key]).strip().lower()
+                    for key in ("drug_a", "drug_b")
+                    if item.get(key)
+                )
+    except (OSError, ValueError):
+        pass
+
+    return frozenset(names)
+
+
 def extract_medication_pair(text: str) -> tuple[str, str] | None:
-    """Extract two medication names from common interaction questions."""
+    """Extract two medication names from common interaction questions.
+
+    A name is one word, or a known multi-word name such as "potassium
+    chloride" (P0-5). Food and drink words are never medicines (P0-4).
+    """
 
     normalized = normalize_input(text).strip().lower()
 
+    multi_word = sorted(
+        (re.escape(n) for n in known_medicine_names() if " " in n),
+        key=len, reverse=True,
+    )
+    name = "|".join(multi_word + [r"[a-z][a-z0-9-]*"])
+    drug = rf"({name})"
+
     patterns = [
         # Interaction between medicine A and medicine B
-        r"\binteractions?\s+(?:between|among)\s+"
-        r"([a-z][a-z0-9-]*)\s+and\s+"
-        r"([a-z][a-z0-9-]*)\b",
+        rf"\binteractions?\s+(?:between|among)\s+"
+        rf"{drug}\s+and\s+{drug}\b",
 
         # Side effects of A and interaction with B
-        r"\b(?:side effects?|precautions?|warnings?|uses?)\s+"
-        r"(?:of|for)\s+([a-z][a-z0-9-]*)\b.*?"
-        r"\binteractions?\s+with\s+([a-z][a-z0-9-]*)\b",
+        rf"\b(?:side effects?|precautions?|warnings?|uses?)\s+"
+        rf"(?:of|for)\s+{drug}\b.*?"
+        rf"\binteractions?\s+with\s+{drug}\b",
 
         # Do A and B interact?
-        r"\b(?:do|does)\s+"
-        r"([a-z][a-z0-9-]*)\s+and\s+"
-        r"([a-z][a-z0-9-]*)\s+interact\b",
+        rf"\b(?:do|does)\s+{drug}\s+and\s+{drug}\s+interact\b",
 
         # Can A and B interact?
-        r"\bcan\s+"
-        r"([a-z][a-z0-9-]*)\s+and\s+"
-        r"([a-z][a-z0-9-]*)\s+interact\b",
+        rf"\bcan\s+{drug}\s+and\s+{drug}\s+interact\b",
 
         # Can I take A with B?
-        r"\b(?:can|may|should)\s+i\s+take\s+"
-        r"([a-z][a-z0-9-]*)\s+(?:with|alongside)\s+"
-        r"([a-z][a-z0-9-]*)\b",
+        rf"\b(?:can|may|should)\s+i\s+take\s+"
+        rf"{drug}\s+(?:with|alongside)\s+{drug}\b",
 
         # Combine or mix A with B
-        r"\b(?:combine|mix|take|taking)\s+"
-        r"([a-z][a-z0-9-]*)\s+(?:with|and)\s+"
-        r"([a-z][a-z0-9-]*)\b",
+        rf"\b(?:combine|mix|take|taking)\s+"
+        rf"{drug}\s+(?:with|and)\s+{drug}\b",
 
         # A and B interaction
-        r"\b([a-z][a-z0-9-]*)\s+and\s+"
-        r"([a-z][a-z0-9-]*)\s+"
-        r"(?:drug\s+)?interactions?\b",
+        rf"\b{drug}\s+and\s+{drug}\s+"
+        rf"(?:drug\s+)?interactions?\b",
     ]
 
     for pattern in patterns:
@@ -895,6 +935,9 @@ def extract_medication_pair(text: str) -> tuple[str, str] | None:
         if match:
             drug_a = match.group(1).strip()
             drug_b = match.group(2).strip()
+
+            if NON_DRUG_WORDS & {drug_a, drug_b}:
+                return None
 
             if drug_a != drug_b:
                 return drug_a, drug_b
@@ -1982,6 +2025,24 @@ async def hospital_agent(state: ClinicalState) -> dict:
     }
 
 
+async def is_validated_medicine(name: str) -> bool:
+    """Known locally, or exactly one RxNorm ingredient matches it.
+
+    A failed or ambiguous lookup counts as not validated, so the user is
+    asked to clarify rather than shown a check on a guessed name.
+    """
+
+    if name in known_medicine_names():
+        return True
+
+    result = await call_mcp_tool(
+        "rxnorm", "get_rxnorm_drug_details", {"medication_name": name}
+    )
+    data = parse_tool_json(result)
+
+    return isinstance(data, dict) and data.get("status") == "verified"
+
+
 async def drug_safety_agent(state: ClinicalState) -> dict:
     """Check a specific medication pair against the demonstration dataset."""
 
@@ -2000,6 +2061,17 @@ async def drug_safety_agent(state: ClinicalState) -> dict:
         }
 
     drug_a, drug_b = pair
+
+    for name in pair:
+        if not await is_validated_medicine(name):
+            return {
+                "drug_safety_result": (
+                    f"I could not recognise '{name}' as a medicine name. "
+                    "Please check the spelling or give the generic name "
+                    "of the medicine."
+                ),
+                "specialist_errors": [],
+            }
 
     result = await call_mcp_tool(
         "drug_safety",

@@ -115,14 +115,12 @@ async def test_p0_3_orchestrator_keeps_awaiting_confirmation(monkeypatch):
 # P0-4 / P0-5: medication-pair parsing
 # ---------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="P0-4")
 def test_p0_4_non_drug_word_is_not_a_drug():
     assert backend.extract_medication_pair(
         "taking paracetamol with food"
     ) is None
 
 
-@pytest.mark.xfail(strict=True, reason="P0-5")
 def test_p0_5_multi_word_drug_name():
     assert backend.extract_medication_pair(
         "interaction between lisinopril and potassium chloride"
@@ -201,3 +199,76 @@ async def test_p0_8_confirmation_in_second_request(fake_mcp):
     )
     assert second["workflow_status"] == "appointment_booking_completed"
     assert "booked successfully" in second["answer"]
+
+
+# ---------------------------------------------------------
+# P0-4 / P0-5 follow-up: more parsing cases and name validation
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "can I take paracetamol with milk?",
+    "taking ibuprofen with water",
+    "Can I take warfarin with food?",
+    "mix aspirin and juice",
+])
+def test_food_and_drink_are_not_drugs(text):
+    assert backend.extract_medication_pair(text) is None
+
+
+@pytest.mark.parametrize("text, pair", [
+    ("Do potassium chloride and lisinopril interact?",
+     ("potassium chloride", "lisinopril")),
+    ("Can I take ibuprofen and warfarin together?", ("ibuprofen", "warfarin")),
+    ("can i take ibuprofen with aspirin daily", ("ibuprofen", "aspirin")),
+])
+def test_pair_parsing(text, pair):
+    assert backend.extract_medication_pair(text) == pair
+
+
+async def test_known_names_need_no_rxnorm_lookup(fake_mcp):
+    fake_mcp.responses["check_drug_interaction"] = json.dumps({
+        "interaction_found": False, "source": "Local demonstration dataset",
+    })
+
+    result = await backend.drug_safety_agent({
+        "normalized_input": "Can I take paracetamol with warfarin?",
+    })
+
+    assert not fake_mcp.called("get_rxnorm_drug_details")
+    assert fake_mcp.called("check_drug_interaction")
+    assert "Not found in the local dataset" in result["drug_safety_result"]
+
+
+async def test_unknown_name_checked_with_rxnorm(fake_mcp):
+    fake_mcp.responses["get_rxnorm_drug_details"] = json.dumps({
+        "status": "verified", "ingredients": [{"name": "metoprolol"}],
+    })
+    fake_mcp.responses["check_drug_interaction"] = json.dumps({
+        "interaction_found": False, "source": "Local demonstration dataset",
+    })
+
+    await backend.drug_safety_agent({
+        "normalized_input": "Can I take metoprolol with warfarin?",
+    })
+
+    lookups = [c for c in fake_mcp.calls if c[1] == "get_rxnorm_drug_details"]
+    assert lookups == [("rxnorm", "get_rxnorm_drug_details",
+                        {"medication_name": "metoprolol"})]
+    assert fake_mcp.called("check_drug_interaction")
+
+
+@pytest.mark.parametrize("rxnorm_reply", [
+    json.dumps({"status": "not_found"}),
+    json.dumps({"status": "ambiguous", "ingredients": [{}, {}]}),
+    json.dumps({"status": "service_error", "error": "timeout"}),
+])
+async def test_unvalidated_name_asks_to_clarify(fake_mcp, rxnorm_reply):
+    fake_mcp.responses["get_rxnorm_drug_details"] = rxnorm_reply
+
+    result = await backend.drug_safety_agent({
+        "normalized_input": "Can I take blorbex with warfarin?",
+    })
+
+    assert not fake_mcp.called("check_drug_interaction")
+    assert "blorbex" in result["drug_safety_result"]
+    assert "could not recognise" in result["drug_safety_result"]

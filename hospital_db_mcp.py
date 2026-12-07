@@ -466,7 +466,15 @@ def book_appointment(
                         )
                     break
                 except psycopg.errors.UniqueViolation as exc:
-                    if "booking_reference" not in str(exc.diag.constraint_name):
+                    if exc.diag.constraint_name == (
+                        "idx_appointments_one_booking_per_slot"
+                    ):
+                        return to_json({
+                            "error": "This appointment slot has already been booked."
+                        })
+                    if exc.diag.constraint_name != (
+                        "idx_appointments_booking_reference"
+                    ):
                         raise
             else:
                 return to_json({

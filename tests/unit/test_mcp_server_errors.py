@@ -140,3 +140,42 @@ def test_who_request_failure(monkeypatch):
 
     reply = assert_clean(who_icd_mcp_server.who_get("https://id.who.int/x"))
     assert "could not be reached" in reply["error"]
+
+
+# ---------------------------------------------------------
+# P5-6: drug interaction entries carry their own source
+# ---------------------------------------------------------
+
+import drug_safety_mcp  # noqa: E402
+
+
+def test_every_interaction_has_a_source():
+    for item in drug_safety_mcp.load_interactions():
+        assert isinstance(item["source"], str) and item["source"].strip()
+
+
+def test_loader_rejects_entry_without_source(tmp_path, monkeypatch):
+    data = tmp_path / "interactions.json"
+    data.write_text(json.dumps({"interactions": [{
+        "drug_a": "a", "drug_b": "b", "severity": "high",
+        "description": "d", "recommendation": "r",
+    }]}), encoding="utf-8")
+    monkeypatch.setattr(drug_safety_mcp, "DATA_FILE", data)
+
+    with pytest.raises(ValueError, match="source"):
+        drug_safety_mcp.load_interactions()
+
+
+def test_reply_uses_the_entry_source():
+    unverified = json.loads(
+        drug_safety_mcp.check_drug_interaction("warfarin", "ibuprofen")
+    )
+    labelled = json.loads(
+        drug_safety_mcp.check_drug_interaction("aspirin", "ibuprofen")
+    )
+
+    assert unverified["source"] == "UNVERIFIED - demo only"
+    assert labelled["source"].startswith("FDA drug labeling")
+
+    listed = json.loads(drug_safety_mcp.list_known_interactions())
+    assert all(item["source"] for item in listed["interactions"])

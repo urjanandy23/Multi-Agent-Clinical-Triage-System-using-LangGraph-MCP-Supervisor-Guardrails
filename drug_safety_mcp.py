@@ -56,12 +56,15 @@ def load_interactions() -> list[dict]:
             "The dataset must contain an 'interactions' list."
         )
 
+    # Every entry names its own source; entries nobody has checked
+    # against a reference say "UNVERIFIED - demo only".
     required_fields = {
         "drug_a",
         "drug_b",
         "severity",
         "description",
         "recommendation",
+        "source",
     }
 
     for index, item in enumerate(interactions):
@@ -138,7 +141,7 @@ def check_drug_interaction(
                 "severity": item["severity"],
                 "description": item["description"],
                 "recommendation": item["recommendation"],
-                "source": "Local demonstration dataset",
+                "source": item["source"],
                 "clinical_disclaimer": (
                     "This demonstration result is not a complete "
                     "or validated clinical drug-interaction check. "
@@ -182,6 +185,7 @@ def list_known_interactions() -> str:
             "drug_b": item["drug_b"],
             "severity": item["severity"],
             "description": item["description"],
+            "source": item["source"],
         }
         for item in interactions
     ]
@@ -230,6 +234,7 @@ def find_interactions_for_drug(
                 "severity": item["severity"],
                 "description": item["description"],
                 "recommendation": item["recommendation"],
+                "source": item["source"],
             })
 
     return json.dumps({

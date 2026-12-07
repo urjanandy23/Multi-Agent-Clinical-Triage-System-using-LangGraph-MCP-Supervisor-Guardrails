@@ -126,6 +126,7 @@ def validate_drug_interactions():
         "severity",
         "description",
         "recommendation",
+        "source",
     }
 
     for index, interaction in enumerate(interactions, start=1):
@@ -275,6 +276,32 @@ def get_or_create_doctor(cursor, department_id, doctor):
 # ---------------------------------------------------------
 
 def seed_doctor_availability(cursor, doctor_id):
+    """Make the doctor's windows exactly the configured ones.
+
+    Windows left by older seed data (for example the overlapping
+    09:00-13:00 window the schema file used to insert) are removed, so
+    no slot is listed twice or falls in the lunch break.
+    """
+
+    cursor.execute(
+        """
+        DELETE FROM doctor_availability
+        WHERE doctor_id = %s
+          AND NOT (
+              day_of_week = ANY(%s)
+              AND (start_time, end_time) IN (
+                  SELECT * FROM UNNEST(%s::time[], %s::time[])
+              )
+          )
+        """,
+        (
+            doctor_id,
+            list(WEEKDAYS),
+            [start for start, _ in AVAILABILITY_WINDOWS],
+            [end for _, end in AVAILABILITY_WINDOWS],
+        ),
+    )
+
     inserted = 0
 
     for day in WEEKDAYS:

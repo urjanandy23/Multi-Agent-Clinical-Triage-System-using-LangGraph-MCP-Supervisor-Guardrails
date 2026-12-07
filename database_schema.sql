@@ -72,85 +72,10 @@ ALTER TABLE appointments
 CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_booking_reference
     ON appointments(booking_reference);
 
--- Sample hospital
-INSERT INTO hospitals (name, address, city, state, phone)
-VALUES (
-    'City Care Hospital',
-    'Main Road',
-    'Bhopal',
-    'Madhya Pradesh',
-    '0000000000'
-)
-ON CONFLICT (name) DO NOTHING;
+-- P5-2: at most one booked appointment per doctor and time. Cancelled
+-- rows do not count, so a cancelled slot can be booked again.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_one_booking_per_slot
+    ON appointments(doctor_id, appointment_at)
+    WHERE status = 'booked';
 
--- Sample departments
-INSERT INTO departments (hospital_id, name)
-SELECT id, 'General Medicine'
-FROM hospitals
-WHERE name = 'City Care Hospital'
-ON CONFLICT (hospital_id, name) DO NOTHING;
-
-INSERT INTO departments (hospital_id, name)
-SELECT id, 'Cardiology'
-FROM hospitals
-WHERE name = 'City Care Hospital'
-ON CONFLICT (hospital_id, name) DO NOTHING;
-
-INSERT INTO departments (hospital_id, name)
-SELECT id, 'Dermatology'
-FROM hospitals
-WHERE name = 'City Care Hospital'
-ON CONFLICT (hospital_id, name) DO NOTHING;
-
--- Sample doctors
-INSERT INTO doctors (
-    department_id, name, specialization, email, consultation_fee
-)
-SELECT id, 'Dr. Aarav Sharma', 'General Physician',
-       'aarav.sharma@example.test', 500
-FROM departments
-WHERE name = 'General Medicine'
-ON CONFLICT (email) DO NOTHING;
-
-INSERT INTO doctors (
-    department_id, name, specialization, email, consultation_fee
-)
-SELECT id, 'Dr. Meera Patel', 'Cardiologist',
-       'meera.patel@example.test', 800
-FROM departments
-WHERE name = 'Cardiology'
-ON CONFLICT (email) DO NOTHING;
-
-INSERT INTO doctors (
-    department_id, name, specialization, email, consultation_fee
-)
-SELECT id, 'Dr. Riya Verma', 'Dermatologist',
-       'riya.verma@example.test', 600
-FROM departments
-WHERE name = 'Dermatology'
-ON CONFLICT (email) DO NOTHING;
-
--- Sample weekly availability
-INSERT INTO doctor_availability (
-    doctor_id, day_of_week, start_time, end_time, slot_minutes
-)
-SELECT id, 1, '09:00', '13:00', 30
-FROM doctors
-WHERE email = 'aarav.sharma@example.test'
-ON CONFLICT DO NOTHING;
-
-INSERT INTO doctor_availability (
-    doctor_id, day_of_week, start_time, end_time, slot_minutes
-)
-SELECT id, 2, '10:00', '14:00', 30
-FROM doctors
-WHERE email = 'meera.patel@example.test'
-ON CONFLICT DO NOTHING;
-
-INSERT INTO doctor_availability (
-    doctor_id, day_of_week, start_time, end_time, slot_minutes
-)
-SELECT id, 3, '09:00', '12:00', 30
-FROM doctors
-WHERE email = 'riya.verma@example.test'
-ON CONFLICT DO NOTHING;
+-- Demo data is not kept here: run seed_db.py after this file.

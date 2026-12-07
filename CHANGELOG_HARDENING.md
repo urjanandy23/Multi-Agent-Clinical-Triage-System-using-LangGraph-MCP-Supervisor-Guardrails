@@ -269,3 +269,41 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
     - no name or contact appears in the reply.
   - The end-to-end flow also checks that a guessed integer ID is not staged.
 - **To apply to an existing dev database:** re-run `database_schema.sql`, then `seed_db.py`. This was not run against `hospital_db`.
+
+### Item 3: Data and parsing fixes (P5-1, P5-2, P5-5, P5-6)
+- **Availability (P5-1, P0-7).**
+  - `database_schema.sql` now defines only tables and indexes; all demo `INSERT`s are gone. Its old Monday 09:00-13:00 window overlapped seed_db's 09:00-12:00 and 13:00-17:00 windows, which caused duplicate slots and slots in the lunch break.
+  - `seed_db.py` is the only place demo data lives. For each demo doctor it deletes any window that is not in its configured list, so it also cleans up databases that were created from the old schema.
+  - Running the seed twice leaves the table counts unchanged.
+- **One booking per slot (P5-2).**
+  - Partial unique index `idx_appointments_one_booking_per_slot` on `appointments(doctor_id, appointment_at) WHERE status = 'booked'`.
+  - The `FOR UPDATE` doctor-row lock and the explicit "already booked" check are kept.
+  - If the index is violated anyway, `book_appointment` returns the same "already been booked" message. The constraint is identified by name, separately from the booking-reference index.
+  - A cancelled booking does not block the slot.
+  - Creating this index on an existing database fails if it already holds two booked rows for one slot. Not checked against `hospital_db`.
+- **Drug-name parsing (P5-5, P0-4, P0-5).**
+  - `extract_medication_pair` accepts a known multi-word name such as "potassium chloride" ahead of a single word. Known names are the interaction dataset's names plus a short list of common medicines.
+  - Food and drink words (food, water, milk, juice, tea, coffee, meals) and pronouns are never treated as medicines: "taking paracetamol with food" no longer becomes a pair.
+  - Before checking interactions, `drug_safety_agent` validates each name. Names on the local list pass. Any other name must match exactly one ingredient in RxNorm (`get_rxnorm_drug_details`, status `verified`).
+  - Not-found, ambiguous or failed lookups ask the user to check the spelling or give the generic name. Nothing is checked on a guessed name.
+  - The code stays in `backend.py`; there is no new module.
+- **Interaction sources (P5-6).**
+  - Every entry in `data/drug_interactions.json` has a `source`.
+  - The six entries with no source I could verify are labelled `"UNVERIFIED - demo only"`. The ibuprofen + aspirin entry keeps its existing source, "FDA drug labeling; FDA information on concomitant ibuprofen and aspirin use", which I did not re-check against FDA documents in this session.
+  - The loaders in `drug_safety_mcp.py` and `seed_db.py` require the `source` field.
+  - The server returns each entry's own source from `check_drug_interaction`, `list_known_interactions` and `find_interactions_for_drug`. The no-match reply still says "Local demonstration dataset".
+- **xfail markers removed** for P0-4, P0-5 and P0-7; those tests now pass. No xfails remain.
+- **Proving tests:**
+  - Regression parsing and validation tests in `test_review_findings.py`:
+    - `test_p0_4_*` and `test_p0_5_*`;
+    - `test_food_and_drink_are_not_drugs`;
+    - `test_pair_parsing`;
+    - `test_known_names_need_no_rxnorm_lookup`;
+    - `test_unknown_name_checked_with_rxnorm`;
+    - `test_unvalidated_name_asks_to_clarify`.
+  - Source tests in `test_mcp_server_errors.py`.
+  - Integration, `test_seed_slots.py`:
+    - `test_p0_7_no_duplicate_or_break_slots`;
+    - `test_schema_has_no_demo_data`;
+    - `test_seeding_twice_is_idempotent_and_removes_stray_windows`;
+    - `test_partial_unique_index_refuses_double_booking`. This test hides existing bookings from the code's own check, so only the index can refuse the second booking.
