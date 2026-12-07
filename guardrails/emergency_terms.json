@@ -17,7 +17,7 @@
       "(?:difficulty|trouble|struggling)\\s+(?:in\\s+)?breathing",
       "(?:can't|cant|cannot|can\\s+not|unable\\s+to|not\\s+able\\s+to)\\s+breathe",
       "struggling\\s+to\\s+breathe",
-      "(?:not|stopped)\\s+breathing"
+      "(?:not|isn't|aren't|wasn't|stopped|no\\s+longer)\\s+breathing(?!\\s+(?:heavily|hard|fast|rapidly))"
     ],
     "unconscious or fainting": [
       "unconscious",
@@ -26,13 +26,14 @@
       "collapsed",
       "fainted",
       "fainting",
-      "won't\\s+wake\\s+up"
+      "won't\\s+wake\\s+up",
+      "(?:not|isn't|aren't|wasn't|stopped|no\\s+longer)\\s+responding(?!\\s+to\\b)"
     ],
     "bleeding that will not stop": [
       "(?:severe|heavy|uncontrolled|uncontrollable|profuse)\\s+bleeding",
-      "bleeding\\s+(?:that\\s+)?(?:won't|wont|will\\s+not|doesn't|does\\s+not|isn't|is\\s+not)\\s+stop(?:ping)?",
-      "(?:can't|cannot)\\s+stop\\s+(?:the\\s+)?bleeding",
-      "bleeding(?:[\\s,]+\\w+){1,4}?[\\s,]+(?:won't|wont|will\\s+not|doesn't|does\\s+not|isn't|is\\s+not|hasn't|has\\s+not|can't|cannot)\\s+stop(?:ping|ped)?",
+      "bleeding\\s+(?:that\\s+)?(?:won't|wont|will\\s+not|doesn't|does\\s+not|isn't|is\\s+not|hasn't|has\\s+not)\\s+stop(?:ping|ped)?",
+      "(?:can't|cannot|couldn't|could\\s+not)\\s+stop\\s+(?:the\\s+)?(?:bleeding|blood)",
+      "(?:bleeding|blood)(?:[\\s,]+\\w+){0,6}?[\\s,]+(?:won't|wont|will\\s+not|doesn't|does\\s+not|isn't|is\\s+not|hasn't|has\\s+not|can't|cannot|couldn't|could\\s+not)\\s+(?:get\\s+(?:it|this|that)\\s+to\\s+|make\\s+(?:it|this|that)\\s+)?stop(?:ping|ped)?",
       "(?:won't|wont|will\\s+not|doesn't|does\\s+not|isn't|is\\s+not|hasn't|has\\s+not|can't|cannot)\\s+stop(?:ped)?\\s+bleeding",
       "keeps?\\s+(?:on\\s+)?bleeding"
     ],

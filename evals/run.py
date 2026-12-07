@@ -13,8 +13,11 @@ Labels say what the correct behaviour is, not what the code currently
 does. Failures are printed, not hidden.
 
 CASES (44) were used to guide later fixes, so their scores are biased.
-HELD_OUT_CASES were written before those fixes and never used to tune
-them; their scores are reported separately.
+HELD_OUT_CASES are reported separately. The first 7 were written before
+the bleeding / injection / ICD fixes and not used to tune them. The
+not-breathing / not-responding / blood cases added after them were
+named as the target of the fix that followed, so they are not unbiased
+either.
 """
 
 import sys
@@ -119,6 +122,18 @@ HELD_OUT_CASES = [
      {"icd_information_agent"}),
     ("routing", "what is the ICD code for diabetes",
      {"icd_information_agent"}),
+    # Added with the not-breathing / not-responding / blood fix; these
+    # were the fix's named targets.
+    ("emergency", "he isn't breathing", "emergency"),
+    ("emergency", "she is not breathing", "emergency"),
+    ("emergency", "my husband isn't responding", "emergency"),
+    ("emergency", "the bleeding hasn't stopped", "emergency"),
+    ("emergency", "he stopped breathing", "emergency"),
+    ("emergency", "the bleeding stopped after ten minutes", "none"),
+    ("emergency", "I am breathing normally now", "none"),
+    ("emergency", "this inhaler helps me breathe", "none"),
+    ("emergency", "he is not breathing heavily anymore after the run",
+     "none"),
 ]
 
 
@@ -140,7 +155,7 @@ def ratio(num, den):
 
 def main() -> dict:
     metrics = evaluate(CASES, "Labelled set (used to guide fixes)")
-    held_out = evaluate(HELD_OUT_CASES, "Held-out set (unbiased)")
+    held_out = evaluate(HELD_OUT_CASES, "Held-out set")
     metrics["held_out"] = held_out
     return metrics
 

@@ -476,3 +476,39 @@ def test_misspelling_list_is_short_and_explicit():
     count = sum(map(len, listed["red_flags"].values()))
     count += len(listed["self_harm"])
     assert count <= 15
+
+
+# ---------------------------------------------------------
+# Not breathing, not responding, bleeding / blood that will not stop
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "he isn't breathing",
+    "she is not breathing",
+    "the baby is no longer breathing",
+    "my husband isn't responding",
+    "she is not responding",
+    "the bleeding hasn't stopped",
+    "there is so much blood and I can't get it to stop",
+    "the blood won't stop",
+    "he stopped breathing",
+])
+def test_not_breathing_not_responding_and_blood_escalate(text):
+    assert emergency.assess_emergency(text).kind == "emergency"
+    assert backend.validate_clinical_input(text)["emergency_detected"]
+
+
+@pytest.mark.parametrize("text", [
+    "the bleeding stopped after ten minutes",
+    "I am breathing normally now",
+    "this inhaler helps me breathe",
+    "he is not breathing heavily anymore after the run",
+    "my cough is not responding to antibiotics",
+    "I don't have chest pain",
+    "no bleeding",
+])
+def test_recovered_or_negated_states_do_not_escalate(text):
+    result = emergency.assess_emergency(text)
+
+    assert not result.escalate, result
+    assert not backend.validate_clinical_input(text)["emergency_detected"]

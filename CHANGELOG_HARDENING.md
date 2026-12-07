@@ -439,3 +439,31 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - `test_missing_apostrophe_negation_is_understood`;
   - `test_ordinary_sentences_with_similar_words_do_not_escalate`, which covers sentences such as "I want to dye my hair red", "he always overdoes it at the gym", "I can't hold my breath for long", "I cant sleep at night" and "I wont be able to come tomorrow";
   - `test_misspelling_list_is_short_and_explicit`, which checks the list has at most 15 entries and only known labels.
+
+### Not breathing, not responding, blood that will not stop
+- **Patterns (`guardrails/emergency_terms.json`):**
+  - **Breathing:** "not / isn't / aren't / wasn't / stopped / no longer breathing". It is not triggered when followed by "heavily / hard / fast / rapidly", so "he is not breathing heavily anymore after the run" no longer escalates. That sentence escalated before this change.
+  - **Responding:** "not / isn't / aren't / wasn't / stopped / no longer responding" (unconscious label). It is not triggered when followed by "to", so "my cough is not responding to antibiotics" does not escalate.
+  - **Bleeding and blood:**
+    - "bleeding hasn't stopped" now matches;
+    - "bleeding/blood ... won't / hasn't / can't / couldn't ... (get it to) stop", with 0 to 6 words between;
+    - "can't stop the blood".
+
+    "Blood pressure / sugar ... won't stop" will also escalate. That is accepted: when in doubt, escalate.
+  - **Negation is unchanged.** "I don't have chest pain" and "no bleeding" still give `none`, and the tests check this.
+- **No new misspelling handling.**
+- **Before the fix**, 7 of the 9 new escalation tests failed and so did 1 false-positive test. "she is not breathing" and "he stopped breathing" already escalated.
+- **Bias, corrected:**
+  - The 9 cases added to `HELD_OUT_CASES` here were the named targets of this fix, so they are not unbiased.
+  - "there is so much blood and I can't get it to stop" was also a known failure that this fix aimed at.
+  - The held-out set as a whole is therefore no longer unbiased. Only its 6 other original cases (bleeding not stopping, two injections, one benign, two ICD routing) were never used to guide a fix, and 6 cases is too few to report a rate from. The eval now prints the set title as "Held-out set", without "(unbiased)".
+- **Eval (real output, 2026-12-07):**
+  - **Labelled 44:** unchanged; emergency recall is still 100% (13/13).
+  - **Held-out, 16 cases:**
+    - emergency recall 43% (3/7) -> 100% (7/7);
+    - precision 75% (3/4) -> 100% (7/7);
+    - kind accuracy 55% -> 100%;
+    - 0 failures.
+- **Proving tests (`tests/unit/test_emergency_cases.py`):**
+  - `test_not_breathing_not_responding_and_blood_escalate`;
+  - `test_recovered_or_negated_states_do_not_escalate`.
