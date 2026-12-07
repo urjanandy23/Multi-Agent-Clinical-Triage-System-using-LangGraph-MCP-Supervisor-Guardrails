@@ -25,11 +25,15 @@ def _phrases(fragments: list[str]) -> re.Pattern:
     return re.compile(rf"(?<![\w'])(?:{joined})(?![\w'])")
 
 
+# A short explicit list of common misspellings, kept apart so it stays
+# small and visible. No fuzzy matching.
+_MISSPELLINGS = _TERMS["misspellings"]
+
 RED_FLAGS = {
-    label: _phrases(fragments)
+    label: _phrases(fragments + _MISSPELLINGS["red_flags"].get(label, []))
     for label, fragments in _TERMS["red_flags"].items()
 }
-SELF_HARM = _phrases(_TERMS["self_harm"])
+SELF_HARM = _phrases(_TERMS["self_harm"] + _MISSPELLINGS["self_harm"])
 NEGATION_BEFORE = re.compile(_TERMS["negation_before"])
 REPORT_MARKERS = [re.compile(p) for p in _TERMS["report_markers"]]
 INFORMATIONAL_MARKERS = [re.compile(p) for p in _TERMS["informational_markers"]]
@@ -50,9 +54,17 @@ class EmergencyAssessment:
         return self.kind in ("self_harm", "emergency")
 
 
+# Negative contractions written without the apostrophe ("cant", "dont").
+MISSING_APOSTROPHE = re.compile(
+    r"\b(can|don|won|isn|aren|wasn|doesn|didn|hasn|haven|couldn|wouldn)t\b"
+)
+
+
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKC", text or "").lower()
-    text = text.replace("’", "'").replace("‘", "'")
+    # Curly, modifier-letter and backtick apostrophes -> "'".
+    text = re.sub("[‘’ʼ`]", "'", text)
+    text = MISSING_APOSTROPHE.sub(r"\1't", text)
     return re.sub(r"\s+", " ", text).strip()
 
 

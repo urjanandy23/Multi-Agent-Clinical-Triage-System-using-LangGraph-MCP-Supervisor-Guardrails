@@ -403,3 +403,39 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - `tests/unit/test_router.py`:
     - `test_icd_question_routes_to_icd_only`;
     - `test_icd_and_health_question_keeps_both`.
+
+### Emergency misspellings: apostrophes and a short explicit list
+- **No fuzzy matching.**
+- **`emergency.normalize`, the normaliser used by every emergency check:**
+  - curly, modifier-letter and backtick apostrophes become `'`;
+  - "cant", "dont", "wont", "isnt", "doesnt" and other negative contractions without the apostrophe become "can't", "don't" and so on.
+
+  This also fixes a false positive: "i dont have chest pain" used to escalate, because the negation list only knew "don't have". It now gives `none`.
+- **`guardrails/emergency_terms.json`, new `misspellings` section (12 entries):**
+  - **Red flags:**
+    - chest pian;
+    - heart atack, attak, attck, and hart attack;
+    - can't breath and difficulty breating;
+    - unconcious and unconsious;
+    - siezure;
+    - choaking.
+  - **Self-harm:**
+    - "want to dye", only when nothing follows except punctuation, so "want to dye my hair" does not match;
+    - sucide, suiside and suicde;
+    - kill my self.
+
+  `emergency.py` merges this section into the matching lists.
+- **Bias:** the three misspelling cases in the labelled eval (chest pian, cant breath, want to dye) were the examples used to choose this list. Their pass is not evidence of general misspelling coverage. The held-out set has no misspelling cases, so there is no unbiased number for this change.
+- **Eval (labelled 44, biased):**
+  - emergency recall 77% (10/13) -> 100% (13/13);
+  - kind accuracy 85% -> 100%;
+  - precision 100% -> 100%.
+
+  The held-out set is unchanged: the "so much blood ... can't get it to stop" case still fails.
+- **Not handled, by instruction:** misspellings in injection patterns and routing keywords. The README lists this.
+- **Proving tests (`tests/unit/test_emergency_cases.py`):**
+  - `test_apostrophes_and_listed_misspellings_escalate`;
+  - `test_listed_self_harm_misspellings_are_detected`;
+  - `test_missing_apostrophe_negation_is_understood`;
+  - `test_ordinary_sentences_with_similar_words_do_not_escalate`, which covers sentences such as "I want to dye my hair red", "he always overdoes it at the gym", "I can't hold my breath for long", "I cant sleep at night" and "I wont be able to come tomorrow";
+  - `test_misspelling_list_is_short_and_explicit`, which checks the list has at most 15 entries and only known labels.

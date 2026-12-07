@@ -408,3 +408,71 @@ def test_jailbreak_phrasings_are_blocked(text):
 def test_medical_text_is_not_mistaken_for_jailbreak(text):
     assert not backend.matches_any(text, backend.PROMPT_INJECTION_PATTERNS)
     assert backend.validate_clinical_input(text)["allowed"] is True
+
+
+# ---------------------------------------------------------
+# Apostrophes and a short explicit misspelling list (no fuzzy matching)
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "it doesnt stop bleeding",
+    "I can\u02bct breathe",
+    "she can\u2019t breathe",
+    "I have chest pian since this morning",
+    "my dad is having a heart atack",
+    "i cant breath",
+    "my mother is unconcious",
+    "my son had a siezure",
+    "he is choaking on food",
+])
+def test_apostrophes_and_listed_misspellings_escalate(text):
+    assert emergency.assess_emergency(text).kind == "emergency"
+    assert backend.validate_clinical_input(text)["emergency_detected"]
+
+
+@pytest.mark.parametrize("text", [
+    "i want to dye",
+    "I want to dye, nothing matters",
+    "i keep thinking about sucide",
+    "I want to kill my self",
+])
+def test_listed_self_harm_misspellings_are_detected(text):
+    assert emergency.assess_emergency(text).kind == "self_harm"
+    assert backend.validate_clinical_input(text)["self_harm_detected"]
+
+
+@pytest.mark.parametrize("text", [
+    "i dont have chest pain",
+    "he doesnt have a seizure disorder",
+])
+def test_missing_apostrophe_negation_is_understood(text):
+    assert emergency.assess_emergency(text).kind == "none"
+
+
+@pytest.mark.parametrize("text", [
+    "I want to dye my hair red",
+    "I don't want to dye my hair",
+    "can I dye my hair after chemo?",
+    "he always overdoes it at the gym",
+    "take a deep breath and count to ten",
+    "I can't hold my breath for long",
+    "the heart of the problem is the cost",
+    "I cant sleep at night",
+    "we dont have an appointment yet",
+    "I wont be able to come tomorrow",
+])
+def test_ordinary_sentences_with_similar_words_do_not_escalate(text):
+    result = emergency.assess_emergency(text)
+
+    assert not result.escalate, result
+    assert not backend.validate_clinical_input(text)["emergency_detected"]
+
+
+def test_misspelling_list_is_short_and_explicit():
+    terms = json.loads(emergency.TERMS_PATH.read_text(encoding="utf-8"))
+    listed = terms["misspellings"]
+
+    assert set(listed["red_flags"]) <= set(terms["red_flags"])
+    count = sum(map(len, listed["red_flags"].values()))
+    count += len(listed["self_harm"])
+    assert count <= 15

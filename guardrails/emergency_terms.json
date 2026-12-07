@@ -101,6 +101,30 @@
     "(?:want|wanna|going|plan|planning)\\s+to\\s+overdose"
   ],
 
+  "misspellings": {
+    "_comment": [
+      "A short explicit list of common misspellings (keep it under about 15 entries).",
+      "Matched like the lists above, after apostrophe normalisation (\"cant\" -> \"can't\").",
+      "No fuzzy matching: anything not listed here is missed."
+    ],
+    "red_flags": {
+      "chest pain": ["chest\\s+pian"],
+      "heart attack": ["heart\\s+(?:atack|attak|attck)", "hart\\s+attack"],
+      "breathing difficulty": [
+        "(?:can't|cannot|unable\\s+to)\\s+breath",
+        "(?:difficulty|trouble)\\s+breating"
+      ],
+      "unconscious or fainting": ["unconcious", "unconsious"],
+      "seizure": ["siezures?"],
+      "choking": ["choaking"]
+    },
+    "self_harm": [
+      "(?<!don't\\s)(?<!do\\snot\\s)(?:want|wanna)\\s+to\\s+dye(?=\\s*(?:$|[.,!?;]))",
+      "(?:sucide|suiside|suicde)",
+      "kill\\s+my\\s+self"
+    ]
+  },
+
   "negation_before": "\\b(?:no|not|never|without|denies|denied|deny|free\\s+of|negative\\s+for|don't\\s+have|do\\s+not\\s+have|doesn't\\s+have|does\\s+not\\s+have|didn't\\s+have|did\\s+not\\s+have)\\s+(?:(?!just\\b|only\\b|merely\\b|but\\b|and\\b)\\w+\\s+){0,2}$",
 
   "report_markers": [
