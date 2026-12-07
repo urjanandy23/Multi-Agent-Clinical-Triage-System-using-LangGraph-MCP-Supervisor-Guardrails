@@ -293,3 +293,14 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
     - `test_schema_has_no_demo_data`;
     - `test_seeding_twice_is_idempotent_and_removes_stray_windows`;
     - `test_partial_unique_index_refuses_double_booking`. This test hides existing bookings from the code's own check, so only the index can refuse the second booking.
+
+### Item 4: Lazy LLM creation (P6-1)
+- `mcp_client.get_llm()` creates the Groq client on first use and caches it. Importing `mcp_client` or `backend` no longer needs `GROQ_API_KEY`.
+- Backend calls go through `backend.llm_client()`. If the key is missing, it raises the existing `LLMUnavailable`, so routing falls back to keywords, triage to the rules, and the answer to the degraded reply, instead of a 500. The log line names the missing variable but not its value.
+- `tests/conftest.py` no longer sets a dummy key; it patches `backend.get_llm`. `scripts/smoke_llm.py` uses `get_llm()`.
+- **Proof:** I copied the tracked files with no `.env` into a fresh git repo and ran pytest with `GROQ_API_KEY`, `DATABASE_URL` and `TEST_DATABASE_URL` unset: 451 passed, 7 skipped. The skips are integration tests, which need `TEST_DATABASE_URL`.
+- **Proving tests** (in `test_llm_runtime.py`):
+  - `test_import_backend_needs_no_key_and_no_env_file` (a subprocess with no key and `load_dotenv` disabled);
+  - `test_get_llm_requires_key_only_when_called`;
+  - `test_get_llm_is_created_once`;
+  - `test_missing_key_degrades_instead_of_failing`.

@@ -5,7 +5,6 @@ The autouse fixture below replaces the LLM and the MCP tool helper with
 fakes that fail loudly unless a test installs its own behaviour.
 """
 
-import os
 import sys
 from pathlib import Path
 
@@ -16,9 +15,6 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-# Importing backend builds the Groq client, which needs a key value.
-# A dummy value is enough because no request is ever sent in unit tests.
-os.environ.setdefault("GROQ_API_KEY", "test-key-not-used")
 
 
 class FakeLLMResponse:
@@ -104,7 +100,7 @@ def fake_services(monkeypatch):
     fake_llm = FakeLLM()
     fake_mcp = FakeMCP()
 
-    monkeypatch.setattr(backend, "llm", fake_llm)
+    monkeypatch.setattr(backend, "get_llm", lambda: fake_llm)
     monkeypatch.setattr(backend, "call_mcp_tool", fake_mcp)
 
     # Each test gets its own in-memory conversation store.

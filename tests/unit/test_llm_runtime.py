@@ -302,3 +302,71 @@ def test_degraded_no_disclaimer_for_absent_sources():
     )["final_answer"]
 
     assert backend.SOURCE_DISCLAIMERS["drug_safety_result"] not in answer
+
+
+# ---------------------------------------------------------
+# P6-1: the LLM client is created lazily
+# ---------------------------------------------------------
+
+import os  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import mcp_client  # noqa: E402
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_import_backend_needs_no_key_and_no_env_file():
+    env = {k: v for k, v in os.environ.items() if k != "GROQ_API_KEY"}
+    code = (
+        # Act as if there were no .env file.
+        "import dotenv; dotenv.load_dotenv = lambda *a, **k: False\n"
+        "import os, backend, mcp_client\n"
+        "assert 'GROQ_API_KEY' not in os.environ\n"
+        "assert mcp_client._llm is None\n"
+        "print('ok')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=PROJECT_ROOT, env=env,
+        capture_output=True, text=True, timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip().endswith("ok")
+
+
+def test_get_llm_requires_key_only_when_called(monkeypatch):
+    monkeypatch.setattr(mcp_client, "_llm", None)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    with pytest.raises(EnvironmentError, match="GROQ_API_KEY"):
+        mcp_client.get_llm()
+
+
+def test_get_llm_is_created_once(monkeypatch):
+    monkeypatch.setattr(mcp_client, "_llm", None)
+    monkeypatch.setenv("GROQ_API_KEY", "test-key-not-used")
+
+    assert mcp_client.get_llm() is mcp_client.get_llm()
+
+
+async def test_missing_key_degrades_instead_of_failing(monkeypatch, fake_mcp):
+    def no_key():
+        raise EnvironmentError("Missing required environment variable: "
+                               "GROQ_API_KEY.")
+
+    monkeypatch.setattr(backend, "get_llm", no_key)
+    fake_mcp.responses["search_health_topics"] = json.dumps({"results": [{
+        "title": "Diabetes", "url": "https://medlineplus.gov/diabetes.html",
+        "summary": "Diabetes overview.",
+    }]})
+
+    result = await backend.run_clinical_agent(
+        "What are the symptoms of diabetes?", "thread_nokey_01"
+    )
+
+    assert result["workflow_status"] == "response_degraded"
+    assert result["answer"].startswith(backend.DEGRADED_MESSAGE)
+    assert "GROQ_API_KEY" not in json.dumps(result)

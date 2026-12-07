@@ -36,7 +36,7 @@ async def smoke_triage() -> bool:
 
     try:
         output = await backend.invoke_llm(
-            backend.llm.with_structured_output(backend.TriageAssessment),
+            backend.get_llm().with_structured_output(backend.TriageAssessment),
             backend.build_triage_prompt(TRIAGE_MESSAGE),
             timeout=backend.llm_timeout("triage"),
             purpose="smoke_triage",
@@ -59,7 +59,7 @@ async def smoke_router() -> bool:
 
     try:
         output = await backend.invoke_llm(
-            backend.llm.with_structured_output(backend.RouterDecision),
+            backend.get_llm().with_structured_output(backend.RouterDecision),
             backend.build_router_prompt(ROUTER_MESSAGE),
             timeout=backend.llm_timeout("router"),
             purpose="smoke_router",
@@ -189,7 +189,7 @@ async def _ask(prompt: str) -> str:
 
         try:
             response = await backend.invoke_llm(
-                backend.llm, prompt, timeout=backend.llm_timeout("final"),
+                backend.get_llm(), prompt, timeout=backend.llm_timeout("final"),
                 purpose="smoke_compare",
             )
         except backend.LLMUnavailable as exc:

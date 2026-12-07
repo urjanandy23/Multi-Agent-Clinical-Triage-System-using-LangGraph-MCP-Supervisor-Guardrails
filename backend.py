@@ -37,7 +37,7 @@ from intent import (
     is_booking_reference,
     normalize_contact,
 )
-from mcp_client import get_clinical_tool, llm
+from mcp_client import get_clinical_tool, get_llm
 from prompts import build_final_prompt
 
 logger = logging.getLogger("clinical.backend")
@@ -110,6 +110,19 @@ def is_transient_llm_error(exc: Exception) -> bool:
 
     status = getattr(exc, "status_code", None)
     return isinstance(status, int) and status >= 500
+
+
+def llm_client():
+    """get_llm(), with a missing key treated like an unavailable LLM, so
+    requests fall back (keyword routing, degraded answer) instead of
+    failing."""
+
+    try:
+        return get_llm()
+    except EnvironmentError as exc:
+        logger.warning("LLM not configured: GROQ_API_KEY is missing "
+                       "(request_id=%s)", _request_id_var.get())
+        raise LLMUnavailable("not_configured") from exc
 
 
 async def invoke_llm(runnable, prompt, *, timeout: float, purpose: str):
@@ -1306,7 +1319,7 @@ async def triage_classifier(state: ClinicalState) -> dict:
 
     try:
         output = await invoke_llm(
-            llm.with_structured_output(TriageAssessment),
+            llm_client().with_structured_output(TriageAssessment),
             build_triage_prompt(text),
             timeout=llm_timeout("triage"),
             purpose="triage",
@@ -1386,7 +1399,7 @@ async def llm_route(text: str) -> tuple[list[str] | None, str]:
 
     try:
         output = await invoke_llm(
-            llm.with_structured_output(RouterDecision),
+            llm_client().with_structured_output(RouterDecision),
             build_router_prompt(text),
             timeout=llm_timeout("router"),
             purpose="router",
@@ -3215,7 +3228,7 @@ async def final_response_agent(state: ClinicalState) -> dict:
 
     try:
         response = await invoke_llm(
-            llm, prompt, timeout=llm_timeout("final"),
+            llm_client(), prompt, timeout=llm_timeout("final"),
             purpose="final_response",
         )
 

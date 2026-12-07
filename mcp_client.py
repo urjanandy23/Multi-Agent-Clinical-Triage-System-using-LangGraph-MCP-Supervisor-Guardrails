@@ -21,9 +21,6 @@ load_dotenv(BASE_DIR / ".env", override=False)
 os.environ["SSL_CERT_FILE"] = certifi.where()
 os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
 
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-
-
 def require_env(name: str) -> str:
     """Return a required environment variable or raise a clear error."""
     value = os.getenv(name, "").strip()
@@ -41,14 +38,29 @@ def require_env(name: str) -> str:
 # Groq language model
 # ---------------------------------------------------------
 
-llm = ChatGroq(
-    model="openai/gpt-oss-120b",
-    api_key=require_env("GROQ_API_KEY"),
-    temperature=0,
-    # Retries, backoff and timeouts are handled by backend.invoke_llm;
-    # SDK retries would multiply them.
-    max_retries=0,
-)
+_llm = None
+
+
+def get_llm() -> ChatGroq:
+    """The Groq client, created on first use (P6-1).
+
+    Importing this module or backend needs no GROQ_API_KEY; only the
+    first real LLM call does.
+    """
+
+    global _llm
+
+    if _llm is None:
+        _llm = ChatGroq(
+            model="openai/gpt-oss-120b",
+            api_key=require_env("GROQ_API_KEY"),
+            temperature=0,
+            # Retries, backoff and timeouts are handled by
+            # backend.invoke_llm; SDK retries would multiply them.
+            max_retries=0,
+        )
+
+    return _llm
 
 
 # ---------------------------------------------------------
