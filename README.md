@@ -266,6 +266,8 @@ pg_restore -h localhost -U postgres --clean --if-exists -d hospital_db hospital_
 - **ICD-11 codes cannot be looked up by code.** "What does 5A11 mean?" sends the question to the WHO search, which is a text search: searching for `5A11`, `CA23` or `8A80.Z` alone returns unrelated entries (checked against the live API). Searching by condition name works.
 - **FDA labels for a salt form are not matched.** Ingredient matching is exact, so "metformin" does not match labels listing "METFORMIN HYDROCHLORIDE", and their warnings (for example on alcohol) are not used.
 - **Temperatures are not checked against the sources.** The output guardrail removes unsourced doses, links and known medicine names, but not a temperature such as "39 °C"; only the prompt forbids it.
+- **The model can still add unsourced thresholds, advice and example dates.** In a live check the answer gave "102 °F (38.9 °C)" as a threshold, added advice it labelled "not listed in the source", and offered "2026-12-12" as an example date for "next Monday", despite the prompt rule against it. The output guardrail does not check temperatures or dates.
+- **Health search drops condition pages whose title lacks the user's words.** Only articles whose title shares a word with the query (or that MedlinePlus highlights as a match) are kept, so for "mild headache and a runny nose" the Common Cold page is dropped and the runny nose goes unanswered.
 - **Injection detection is pattern-based.** It blocks known phrasings (ignore previous instructions, developer mode, DAN, "pretend you have no rules" and similar); a reworded attack can get past it and reach the LLM as user data.
 
 ## License
