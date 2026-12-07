@@ -202,59 +202,6 @@ def list_known_interactions() -> str:
 
 
 # =========================================================
-# Tool 3: Search interactions for one medication
-# =========================================================
-
-@mcp.tool()
-def find_interactions_for_drug(
-    drug_name: str,
-) -> str:
-    """
-    Find all dataset entries involving a specified medication.
-    """
-
-    if not drug_name.strip():
-        return json.dumps({
-            "error": "A medication name is required."
-        })
-
-    target = normalize_drug_name(drug_name)
-    interactions = load_interactions()
-
-    matches = []
-
-    for item in interactions:
-        drug_a = normalize_drug_name(item["drug_a"])
-        drug_b = normalize_drug_name(item["drug_b"])
-
-        if target == drug_a or target == drug_b:
-            matches.append({
-                "drug_a": item["drug_a"],
-                "drug_b": item["drug_b"],
-                "severity": item["severity"],
-                "description": item["description"],
-                "recommendation": item["recommendation"],
-                "source": item["source"],
-            })
-
-    return json.dumps({
-        "drug_name": drug_name.strip(),
-        "match_count": len(matches),
-        "interactions": matches,
-        "message": (
-            "Matching entries found in the local demonstration dataset."
-            if matches
-            else
-            "No matching entries found. This does not establish safety."
-        ),
-        "clinical_disclaimer": (
-            "This limited demonstration dataset is not a validated "
-            "clinical drug-interaction reference."
-        ),
-    }, indent=2)
-
-
-# =========================================================
 # Start MCP server
 # =========================================================
 

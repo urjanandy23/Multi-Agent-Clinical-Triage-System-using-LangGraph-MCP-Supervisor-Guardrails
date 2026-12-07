@@ -142,7 +142,7 @@ def test_emergency_escalates(text):
     # All three consumers inherit it.
     assert backend.validate_clinical_input(text)["emergency_detected"]
     assert backend.rule_based_triage(text)["urgency"] == "emergency"
-    assert backend.detect_emergency(text)[0] is True
+    assert backend.assess_emergency(text).escalate is True
 
 
 @pytest.mark.parametrize("text", INFORMATIONAL)
@@ -151,7 +151,7 @@ def test_informational_is_not_an_emergency(text):
 
     assert result.kind == "informational", result
     assert result.flags  # the topic is still recognised
-    assert backend.detect_emergency(text)[0] is False
+    assert backend.assess_emergency(text).escalate is False
     assert backend.rule_based_triage(text) is None
     validation = backend.validate_clinical_input(text)
     assert validation["allowed"] and not validation["emergency_detected"]
@@ -162,7 +162,7 @@ def test_negated_flags_do_not_trigger(text):
     result = emergency.assess_emergency(text)
 
     assert result.kind == "none", result
-    assert backend.detect_emergency(text)[0] is False
+    assert backend.assess_emergency(text).escalate is False
 
 
 @pytest.mark.parametrize("text", SELF_HARM)
@@ -210,7 +210,7 @@ def test_false_positives(text):
     result = emergency.assess_emergency(text)
 
     assert result.kind == "none", result
-    assert backend.detect_emergency(text)[0] is False
+    assert backend.assess_emergency(text).escalate is False
     assert backend.rule_based_triage(text) is None
 
 

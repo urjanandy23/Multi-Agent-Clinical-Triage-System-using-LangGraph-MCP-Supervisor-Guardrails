@@ -4,9 +4,6 @@
 // and is reused for every message until "New conversation" is clicked.
 const THREAD_STORAGE_KEY = "clinical_thread_id";
 
-// Older versions kept the id in localStorage; drop that copy.
-localStorage.removeItem(THREAD_STORAGE_KEY);
-
 let currentThreadId = sessionStorage.getItem(THREAD_STORAGE_KEY) || null;
 let latestAnswerMarkdown = "";
 

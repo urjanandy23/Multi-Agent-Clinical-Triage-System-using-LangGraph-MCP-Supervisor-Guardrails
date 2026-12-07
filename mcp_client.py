@@ -117,11 +117,6 @@ MCP_SERVERS = {
 client = MultiServerMCPClient(MCP_SERVERS)
 
 
-async def get_clinical_tools() -> list[Any]:
-    """Discover tools from all configured clinical MCP servers."""
-    return await client.get_tools()
-
-
 async def get_clinical_server_tools(server_name: str) -> list[Any]:
     """Discover tools exposed by one clinical MCP server."""
     if server_name not in MCP_SERVERS:

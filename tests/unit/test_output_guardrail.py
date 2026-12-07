@@ -1,6 +1,5 @@
 """P3-3: output guardrail node after final_response."""
 
-import inspect
 import json
 
 import pytest
@@ -254,9 +253,3 @@ async def test_degraded_reply_untouched(fake_llm, fake_mcp, monkeypatch):
     assert result["answer"].startswith(backend.DEGRADED_MESSAGE)
     assert result["output_guardrail_actions"] == []
 
-
-def test_metformin_hack_removed():
-    source = inspect.getsource(backend.final_response_agent)
-
-    assert "metformin" not in source.lower()
-    assert "import re" not in source

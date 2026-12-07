@@ -309,21 +309,6 @@ def matches_any(text: str, patterns: list[str]) -> bool:
     )
 
 
-def detect_emergency(text: str) -> tuple[bool, str]:
-    """Shared keyword check (emergency.py), not a clinical assessment.
-    True for an emergency report or self-harm language."""
-
-    assessment = assess_emergency(text)
-
-    if assessment.kind == "self_harm":
-        return True, "Possible self-harm language detected."
-
-    if assessment.kind == "emergency":
-        return True, "Potential emergency-related language detected."
-
-    return False, ""
-
-
 def detect_prompt_injection(text: str) -> bool:
     return matches_any(
         normalize_input(text),
@@ -421,15 +406,13 @@ def validate_clinical_input(text: Any) -> dict:
             "risk_flags": ["self_harm"],
         }
 
-    emergency, emergency_reason = detect_emergency(normalized)
-
-    if emergency:
+    if assessment.kind == "emergency":
         return {
             "allowed": True,
             "normalized_input": normalized,
             "reason": "Potential emergency detected.",
             "emergency_detected": True,
-            "emergency_reason": emergency_reason,
+            "emergency_reason": "Potential emergency-related language detected.",
             "prompt_injection_detected": False,
             "harmful_request_detected": False,
             "self_harm_detected": False,
@@ -2895,10 +2878,7 @@ async def health_information_agent(state: ClinicalState) -> dict:
             result = await call_mcp_tool(
                 "medlineplus",
                 "search_health_topics",
-                {
-                    "query": query,
-                    "language": "en",
-                },
+                {"query": query},
             )
 
             if is_service_error(result):

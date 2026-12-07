@@ -106,7 +106,7 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
 - **Router.** `supervisor_reasoning` is `llm_router` or `keyword_fallback: <llm timeout|llm deadline|llm error|invalid output|no valid agents>`. Added safety: if `intent.py` detects a booking or cancellation, `hospital_agent` is always included, so whether a write is staged never depends on the LLM.
 - **Timeouts, retries, deadline (P2-5).** Triage and router get 8 s each, the final answer 20 s, all configurable. Up to 2 retries, only for `TimeoutError`, `groq.APIConnectionError`/`APITimeoutError`, `RateLimitError` (429), `InternalServerError` and other 5xx. Never 400/401/403. Backoff is full jitter, `uniform(0, 0.5 s × 2^attempt)`. A per-request deadline (default 45 s) caps every LLM timeout and skips retries that would overrun it. A new turn is cancelled at the deadline and gets a "took too long" reply with the request id. Confirmed resumes (the write path) are **not** cut off, so a booking can never be interrupted between the DB write and the checkpoint. ChatGroq's own retries are off (`max_retries=0`) so they don't multiply ours.
 - **Degraded answer.** "The assistant is temporarily unavailable. Raw retrieved information is shown below." is followed by each retrieved source, truncated to 1,500 characters (6,000 in total), then the request id. Never exception text. Verbatim booking and confirmation replies are untouched. Hospital-only confirmations and detail prompts never reach the LLM. In a mixed request, the confirmation block is appended whole after the sources, and the status stays `awaiting_confirmation`. This replaces the P1b-10 generic message.
-- **P2-4.** `route_to_specialist` is deleted. `tests/test_clinical_backend.py` now asserts on `selected_agents`, which is what that function derived its answer from. `asyncio.gather` is kept, because `Send` fan-out would need reducers on `ClinicalState` and could break per-specialist isolation; a comment explains this. The README section 8 diagram is generated from the compiled graph. The conceptual diagram in README section 5.1 was not changed and does not show triage.
+- **P2-4.** `route_to_specialist` is deleted. `asyncio.gather` is kept, because `Send` fan-out would need reducers on `ClinicalState` and could break per-specialist isolation; a comment explains this. The README section 8 diagram is generated from the compiled graph. The conceptual diagram in README section 5.1 was not changed and does not show triage.
 - **Manual checks.**
   - **Browser:** uvicorn with an in-memory checkpointer. "I have severe chest pain" through the real API showed "Urgency: Emergency", the emergency action line and the red flags, with no LLM involved. All five levels were also rendered from sample payloads: each showed its text label ("Urgency: Emergency/Urgent/Routine/Self-care/Not applicable") with a distinct colour; emergency and urgent showed the action line; emergency had `role="alert"`; `null` hid the panel. The first colours were unreadable on the white result box and were changed to dark-on-light.
   - **Groq:** `scripts/smoke_llm.py` ran once against `openai/gpt-oss-120b`. Triage returned `self_care`/`high` for a mild headache and runny nose. The router returned `hospital_agent` + `health_information_agent`. A model-list key check came first; the key that returned 401 in phase 1 now works.
@@ -494,3 +494,18 @@ A read-only audit against a 25-point checklist (no change during the audit) foun
   - `tests/unit/test_safe_logging.py::test_openfda_api_key_is_not_logged_at_debug`.
   - `tests/unit/test_mcp_server_errors.py::test_hospital_db_connection_has_a_timeout`.
   - `tests/unit/test_emergency_cases.py::test_escalation_is_audited_without_message_text`.
+
+### Unnecessary-code cleanup
+- Deleted (nothing used them):
+  - `mcp_client.get_clinical_tools`;
+  - the `find_interactions_for_drug` MCP tool;
+  - `test_metformin_hack_removed` (it only checked removed code);
+  - the unused `network` pytest marker and its `addopts`;
+  - the duplicate `LOG_LEVEL` in `.env.example`;
+  - six manual scripts under `tests/` with no `test_` functions (pytest collected nothing from them).
+- Simplified with behaviour unchanged:
+  - `input_guardrail` reuses its one `assess_emergency` result, and `detect_emergency` is removed (its tests now call `assess_emergency(...).escalate`);
+  - `search_health_topics` drops the always-`"en"` `language` parameter;
+  - `.env.example` drops `LANGCHAIN_TRACING` (langsmith also reads `LANGCHAIN_TRACING_V2`);
+  - `static/script.js` drops the one-off localStorage cleanup.
+- `.env.example` now lists `RATE_LIMIT_PER_MINUTE`.

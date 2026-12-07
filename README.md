@@ -82,7 +82,7 @@ flowchart TD
 | Server | Tools |
 |---|---|
 | `hospital_db_mcp.py` | `search_hospitals`, `search_doctors`, `find_available_slots`, `book_appointment`, `cancel_appointment`, `get_appointment` |
-| `drug_safety_mcp.py` | `check_drug_interaction`, `list_known_interactions`, `find_interactions_for_drug` |
+| `drug_safety_mcp.py` | `check_drug_interaction`, `list_known_interactions` |
 | `rxnorm_mcp_server.py` | `normalize_medication_name`, `get_rxnorm_drug_details` |
 | `medlineplus_mcp_server.py` | `search_health_topics`, `get_medlineplus_drug_information`, `get_medlineplus_drug_details` |
 | `openfda_mcp_server.py` | `search_fda_drug_labels` |

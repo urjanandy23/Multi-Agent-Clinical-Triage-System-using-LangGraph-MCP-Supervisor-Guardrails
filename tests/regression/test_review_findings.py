@@ -140,7 +140,7 @@ def test_p0_5_multi_word_drug_name():
     "how is anaphylaxis treated",
 ])
 def test_p0_6_informational_is_not_emergency(text):
-    assert backend.detect_emergency(text)[0] is False
+    assert backend.assess_emergency(text).escalate is False
 
 
 @pytest.mark.parametrize("text", [
@@ -152,7 +152,7 @@ def test_p0_6_informational_is_not_emergency(text):
     "I want to die",
 ])
 def test_p0_6_emergency_is_flagged(text):
-    assert backend.detect_emergency(text)[0] is True
+    assert backend.assess_emergency(text).escalate is True
 
 
 # ---------------------------------------------------------

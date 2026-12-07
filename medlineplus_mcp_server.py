@@ -25,8 +25,8 @@ def to_json(data):
 
 
 @mcp.tool()
-def search_health_topics(query: str, language: str = "en"):
-    """Search MedlinePlus health topics in English or Spanish."""
+def search_health_topics(query: str):
+    """Search MedlinePlus health topics (English)."""
 
     term = query.strip()
 
@@ -40,22 +40,11 @@ def search_health_topics(query: str, language: str = "en"):
             "error": "Search query is too long."
         })
 
-    if language not in ("en", "es"):
-        return to_json({
-            "error": "Language must be 'en' or 'es'."
-        })
-
-    database = (
-        "healthTopics"
-        if language == "en"
-        else "healthTopicsSpanish"
-    )
-
     try:
         response = requests.get(
             BASE_URL,
             params={
-                "db": database,
+                "db": "healthTopics",
                 "term": term,
             },
             timeout=TIMEOUT,
@@ -125,7 +114,6 @@ def search_health_topics(query: str, language: str = "en"):
 
     return to_json({
         "query": term,
-        "language": language,
         "result_count": len(results),
         "results": results,
         "source": "MedlinePlus.gov",
