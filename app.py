@@ -107,6 +107,9 @@ app = FastAPI(
     ),
     version="1.0.0",
     lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 
@@ -125,6 +128,19 @@ CONTENT_SECURITY_POLICY = "; ".join([
     "form-action 'self'",
     "frame-ancestors 'none'",
 ])
+
+
+MAX_BODY_BYTES = 16 * 1024
+
+
+@app.middleware("http")
+async def limit_body_size(request: Request, call_next):
+    if int(request.headers.get("content-length") or 0) > MAX_BODY_BYTES:
+        return JSONResponse(
+            status_code=413,
+            content={"success": False, "error": "Request body is too large."},
+        )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -180,6 +196,7 @@ def _recent(store: dict, key: str, window: float, now: float) -> deque:
 
 
 def _too_many(message: str, retry_after: float) -> JSONResponse:
+    backend.audit("rate_limit", "refused", None)
     return JSONResponse(
         status_code=429,
         headers={"Retry-After": str(max(1, int(retry_after) + 1))},
@@ -189,11 +206,8 @@ def _too_many(message: str, retry_after: float) -> JSONResponse:
 
 class ClinicalRequest(BaseModel):
     message: str
-    # Server-generated (uuid4 hex) when absent; client ids are restricted
-    # to a safe charset and length.
-    thread_id: str | None = Field(
-        default=None, pattern=r"^[A-Za-z0-9_-]{8,64}$"
-    )
+    # Server-generated (uuid4 hex) when absent; only such ids are accepted.
+    thread_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     # Explicit answer from the UI's Confirm/Cancel buttons for a pending
     # booking or cancellation on this thread, together with the action_id
     # of the confirmation that was shown.
@@ -247,6 +261,15 @@ async def clinical_triage(request_data: ClinicalRequest, request: Request):
                 content={
                     "success": False,
                     "error": "Message cannot be empty.",
+                },
+            )
+
+        if "\x00" in user_message:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "success": False,
+                    "error": "Message contains unsupported characters.",
                 },
             )
 

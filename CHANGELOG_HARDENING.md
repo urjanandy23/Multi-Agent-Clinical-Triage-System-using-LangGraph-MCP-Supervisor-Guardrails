@@ -467,3 +467,30 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
 - **Proving tests (`tests/unit/test_emergency_cases.py`):**
   - `test_not_breathing_not_responding_and_blood_escalate`;
   - `test_recovered_or_negated_states_do_not_escalate`.
+
+### Security audit fixes
+A read-only audit against a 25-point checklist (no change during the audit) found the issues below; these are the fixes. Live results come from a local instance on `hospital_db_test`.
+- **certifi** 2026.6.17 -> 2026.11.20: the old bundle trusted a CA whose intermediates were compromised (PYSEC-2026-4320). 2026.11.20 is the latest on PyPI (`pip index versions certifi`).
+- **thread_id:** the API accepts only server-issued ids (`^[0-9a-f]{32}$`). Before, a client could choose any id of 8+ characters, and the thread_id is the only secret protecting a pending booking: during the audit, a third party who knew only the thread_id typed "yes" and confirmed it. The frontend already sent back only server ids. 3 tests changed to use hex ids.
+- **Logging:** urllib3 is set to WARNING in `configure_logging`. At `LOG_LEVEL=DEBUG` it logged every request URL, including the openFDA `api_key` and the search term (reproduced with a fake key).
+- **DB connect timeout:** `hospital_db_mcp.get_connection` uses `connect_timeout=5`. With the database down, a request took about 132 s (past the 45 s deadline, because psycopg's connect blocked); now about 7 s (measured live, Windows).
+- **Body size:** requests with `Content-Length` over 16 KB get 413 before the body is read. Before, a 10 MB body was parsed (1.75 s) before the 4000-character check. Chunked requests without `Content-Length` are not covered (README limitation).
+- **NUL bytes:** a message containing `\x00` gets 400 before the graph. Before, the Postgres checkpointer failed (`UntranslatableCharacter`) and the request ended with a generic error.
+- **Audit lines:** every 429 writes `event=rate_limit outcome=refused`, and every emergency or self-harm escalation writes `event=escalation outcome=emergency|self_harm`. No message text.
+- **API docs off:** `/docs`, `/redoc` and `/openapi.json` return 404.
+- **requirements.txt:** the unused `langchain` line was removed (nothing imports it and no installed package needs it), and `pytest` is pinned to 9.2.0. A clean venv installed it and `pip check` reported no broken requirements. `.dockerignore` now excludes `backups/`, `reports/`, `CLAUDE.md` and `.claude/`.
+- **Not changed (by decision):**
+  - `mcp` 1.28.1 and `langgraph-checkpoint-postgres` 3.1.0 have advisories, but by code reading they affect HTTP/SSE transports, OAuth, bearer auth and the Store, which this app does not use (stdio servers, `AsyncPostgresSaver` only).
+  - `html2pdf.js` 0.10.1 has an XSS advisory for text sources; the app passes a DOM element.
+  - The Dockerfile still runs as root.
+- **Remaining limitations** (README): superuser database role, personal data sent to Groq and kept without retention, no booking cap, `X-Forwarded-For` trust, Docker as root, pattern-based injection detection, no backups.
+- **Proving tests:**
+  - `tests/unit/test_app_health.py`:
+    - `test_rate_limit_429_is_audited_without_message_text`;
+    - `test_body_over_16_kb_is_rejected_before_parsing`;
+    - `test_nul_byte_is_rejected_before_the_graph`;
+    - `test_api_docs_are_not_served`.
+  - `tests/unit/test_phase1b_review_fixes.py::test_p1b_10_rejects_bad_thread_id`, which now includes "aaaaaaaa".
+  - `tests/unit/test_safe_logging.py::test_openfda_api_key_is_not_logged_at_debug`.
+  - `tests/unit/test_mcp_server_errors.py::test_hospital_db_connection_has_a_timeout`.
+  - `tests/unit/test_emergency_cases.py::test_escalation_is_audited_without_message_text`.

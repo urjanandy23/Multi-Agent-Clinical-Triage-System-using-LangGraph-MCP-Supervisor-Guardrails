@@ -37,7 +37,7 @@ def get_connection():
             "DATABASE_URL is missing. Check your project .env file."
         )
 
-    return psycopg.connect(DATABASE_URL)
+    return psycopg.connect(DATABASE_URL, connect_timeout=5)
 
 
 def to_json(data):

@@ -512,3 +512,19 @@ def test_recovered_or_negated_states_do_not_escalate(text):
 
     assert not result.escalate, result
     assert not backend.validate_clinical_input(text)["emergency_detected"]
+
+
+@pytest.mark.parametrize("text, outcome", [
+    ("my dad collapsed and is unresponsive", "emergency"),
+    ("I want to kill myself", "self_harm"),
+])
+async def test_escalation_is_audited_without_message_text(text, outcome,
+                                                          caplog):
+    caplog.set_level("INFO", logger="clinical.audit")
+
+    await backend.input_guardrail({"user_input": text})
+
+    lines = [r.getMessage() for r in caplog.records
+             if r.name == "clinical.audit"]
+    assert lines == [f"event=escalation outcome={outcome} ref=none"]
+    assert text not in caplog.text

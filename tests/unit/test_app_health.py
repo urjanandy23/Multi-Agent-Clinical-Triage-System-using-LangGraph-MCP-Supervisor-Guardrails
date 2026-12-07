@@ -5,6 +5,9 @@ from fastapi.testclient import TestClient
 
 import app as app_module
 
+# Server-issued thread ids are uuid4 hex.
+THREAD_ID = "0123456789abcdef0123456789abcdef"
+
 
 @pytest.fixture
 def client_factory(monkeypatch):
@@ -102,14 +105,14 @@ def test_api_passes_thread_and_confirm(client_factory, monkeypatch):
     with client_factory() as client:
         response = client.post(
             "/api/clinical",
-            json={"message": "I confirm", "thread_id": "abc_12345", "confirm": True,
-                  "action_id": "a1b2c3"},
+            json={"message": "I confirm", "thread_id": THREAD_ID,
+                  "confirm": True, "action_id": "a1b2c3"},
         )
 
     assert response.status_code == 200
     assert seen == {
         "user_input": "I confirm",
-        "thread_id": "abc_12345",
+        "thread_id": THREAD_ID,
         "confirm": True,
         "action_id": "a1b2c3",
     }
@@ -214,3 +217,52 @@ def test_successful_cancel_requests_are_not_counted(api, monkeypatch):
     for _ in range(7):
         assert post(client, "Cancel booking K7MZQ2PX4D, contact 9876543210"
                     ).status_code == 200
+
+
+# ---------------------------------------------------------
+# Security audit fixes
+# ---------------------------------------------------------
+
+def test_rate_limit_429_is_audited_without_message_text(api, monkeypatch,
+                                                        caplog):
+    client, clock, calls = api
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "1")
+    caplog.set_level("INFO", logger="clinical.audit")
+
+    post(client, "hello secret words")
+    assert post(client, "hello secret words").status_code == 429
+
+    lines = [r.getMessage() for r in caplog.records
+             if r.name == "clinical.audit"]
+    assert lines == ["event=rate_limit outcome=refused ref=none"]
+    assert "secret words" not in caplog.text
+
+
+def test_body_over_16_kb_is_rejected_before_parsing(api):
+    client, clock, calls = api
+
+    response = client.post(
+        "/api/clinical",
+        content=b'{"message": "' + b"a" * (1024 * 1024) + b'"}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 413
+    assert calls == []
+
+
+def test_nul_byte_is_rejected_before_the_graph(api):
+    client, clock, calls = api
+
+    response = post(client, "Find hospitals\x00 in Bhopal")
+
+    assert response.status_code == 400
+    assert response.json()["success"] is False
+    assert calls == []
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_api_docs_are_not_served(api, path):
+    client, clock, calls = api
+
+    assert client.get(path).status_code == 404

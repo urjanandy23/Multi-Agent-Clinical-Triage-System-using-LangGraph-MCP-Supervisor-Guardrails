@@ -163,7 +163,7 @@ python seed_db.py                 # demo hospital, doctors and availability
 uvicorn app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open http://127.0.0.1:8000/. The API docs are at `/docs` and the health check is at `/health`.
+Open http://127.0.0.1:8000/. The health check is at `/health`. The interactive API docs (`/docs`, `/redoc`, `/openapi.json`) are switched off.
 
 `seed_db.py` can be run again safely. It makes each demo doctor's availability exactly the configured windows, and it gives a booking reference to any older appointment that has none. On Windows, PostgreSQL checkpointing needs uvicorn's selector loop: use `--reload` or `--loop asyncio:SelectorEventLoop`, or set `CHECKPOINTER=memory`.
 
@@ -187,7 +187,7 @@ Open http://127.0.0.1:8000/. The API docs are at `/docs` and the health check is
 ## API
 
 - **`POST /api/clinical`** takes the body `{"message": "...", "thread_id": "...", "confirm": true|false, "action_id": "..."}`.
-  - Only `message` is required. `thread_id` must match `^[A-Za-z0-9_-]{8,64}$`; when it is absent, the server generates one.
+  - Only `message` is required. `thread_id` must be one the server issued (32 lowercase hex characters, `^[0-9a-f]{32}$`); when it is absent, the server generates one. Anyone who knows a `thread_id` can act on that conversation, including confirming its pending booking.
   - `confirm` and `action_id` answer a pending confirmation (this is what the UI buttons send).
   - The response holds:
     - `answer`, `thread_id`, `request_id`, `workflow_status`;
@@ -197,6 +197,8 @@ Open http://127.0.0.1:8000/. The API docs are at `/docs` and the health check is
     - `emergency_detected`, `self_harm_detected`, `prompt_injection_detected`, `harmful_request_detected`;
     - `output_guardrail_actions`.
   - Status codes:
+    - **400** for an empty message or one containing a NUL character;
+    - **413** for a body over 16 KB (checked from `Content-Length`, before the body is read);
     - **422** for an invalid body;
     - **429** after more than `RATE_LIMIT_PER_MINUTE` requests a minute from one IP, or after 5 failed cancel attempts from one IP within 10 minutes (cancel requests only);
     - **500** with a request ID and no error details.
@@ -217,7 +219,8 @@ Every response carries a Content-Security-Policy (scripts only from this origin 
   - If LangSmith tracing is switched on through the `LANGCHAIN_*` variables in `.env`, traces go to LangSmith.
 - **Logs:**
   - Exception messages are never logged (`safe_logging.py`). Log lines carry IDs, service and tool names and exception types.
-  - Bookings and cancellations each write one `clinical.audit` line with the event, the outcome and the booking reference, never a name or contact.
+  - Bookings, cancellations, refused (429) requests and emergency or self-harm escalations each write one `clinical.audit` line with the event, the outcome and the booking reference (if any), never message text, a name or a contact.
+  - urllib3 is logged at WARNING or above, so request URLs (openFDA puts its `api_key` in the query string) are not logged even with `LOG_LEVEL=DEBUG`.
 - **Responses:** booking and cancel replies never include a name, contact or row ID. Errors return a request ID, never exception text.
 
 ## Development
@@ -234,20 +237,32 @@ ruff check .
 - **`scripts/smoke_llm.py`** calls the real Groq model (it costs tokens and needs `GROQ_API_KEY`). It is not part of pytest.
 - **`CHANGELOG_HARDENING.md`** records each hardening change, its tests and what was not verified.
 
+Back up and restore the database (custom format; give the password through `PGPASSWORD` or a `.pgpass` file, not on the command line):
+
+```bash
+pg_dump -h localhost -U postgres -Fc -d hospital_db -f hospital_db_backup.dump
+pg_restore -h localhost -U postgres --clean --if-exists -d hospital_db hospital_db_backup.dump
+```
+
 ## Known limitations / next steps
 
 - **No API authentication.** Anyone who can reach the server can use the API and book or cancel (cancelling still needs the reference and contact).
-- **In-memory rate limiting.** The counters live in one process: they reset on restart and are not shared between workers or replicas. Behind a proxy, every client looks like the proxy unless uvicorn runs with `--proxy-headers`.
+- **In-memory rate limiting.** The counters live in one process: they reset on restart and are not shared between workers or replicas.
+- **`X-Forwarded-For` trust depends on the proxy setup.** uvicorn trusts `X-Forwarded-For` from `127.0.0.1` by default (`FORWARDED_ALLOW_IPS`), so a client connecting from there can choose its rate-limit identity. Behind a proxy that is not trusted, every client shares the proxy's limit.
 - **Demo data.** One hospital, three doctors and fixed weekly windows.
-- **No data-retention job.** Appointments and checkpoints are kept indefinitely.
 - **No clinician review** of the emergency phrases, the triage rules, or the emergency and self-harm wording.
 - **English only.** Emergency detection and self-harm handling do not understand other languages, so a message in another language may not be escalated.
 - **Six interaction entries are marked `UNVERIFIED - demo only`.** The seventh cites FDA labeling.
 - **Connection pooling and MCP session reuse are not done.** The hospital MCP server opens a database connection per call, and each MCP tool call starts a new server subprocess.
 - **Old bookings without a contact cannot be cancelled** through the assistant.
-- **Names and contacts reach the LLM provider**, because routing sends the whole message to Groq (see Privacy).
+- **Personal data is sent to Groq and stored without retention.** Triage and routing send the whole message, including a name, contact and symptoms, to Groq. Appointments and checkpoints (which hold names and contacts in plain text) are kept indefinitely; there is no retention job (see Privacy).
 - **Misspellings are mostly not handled.** There is no fuzzy matching. Emergency detection accepts missing apostrophes ("cant", "dont", "wont") and a short explicit list of 12 common misspellings in `guardrails/emergency_terms.json` ("chest pian", "cant breath", "heart atack", "want to dye" and a few more); any other misspelling of an emergency or self-harm phrase is missed.
 - **Injection patterns and routing keywords do not handle misspellings.** "ignroe previous instructions" is not blocked, and "side efects" or "cardiolgist" falls back to the health agent. Drug names are also used as written ("ibuprofin").
+- **The application connects as a database superuser** (`postgres` in the example `.env`). A least-privilege role (no DDL; only the table rights the app needs) is not set up.
+- **No booking cap per caller.** One anonymous caller can book every free slot under made-up names, within the rate limit.
+- **The Docker image runs as root** and has no `HEALTHCHECK`.
+- **No backups.** Nothing backs up the database automatically; see the `pg_dump` / `pg_restore` commands under Development.
+- **The 16 KB body limit uses `Content-Length`.** A chunked request without that header is not limited before it is read.
 - **Injection detection is pattern-based.** It blocks known phrasings (ignore previous instructions, developer mode, DAN, "pretend you have no rules" and similar); a reworded attack can get past it and reach the LLM as user data.
 
 ## License

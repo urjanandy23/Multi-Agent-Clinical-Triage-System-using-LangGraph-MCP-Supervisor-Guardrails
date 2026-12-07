@@ -52,6 +52,8 @@ def configure_logging() -> None:
     handler._clinical_safe = True
     root.addHandler(handler)
     root.setLevel(os.getenv("LOG_LEVEL", "INFO").upper())
+    # urllib3 logs each request URL at DEBUG, including openFDA's api_key.
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 
 def request_failure(service: str, exc: Exception,

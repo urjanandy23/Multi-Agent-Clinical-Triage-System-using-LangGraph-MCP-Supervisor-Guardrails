@@ -230,7 +230,8 @@ def test_p1b_4_api_pending_confirmation_keys(services, monkeypatch):
     with TestClient(app_module.app) as client:
         response = client.post(
             "/api/clinical",
-            json={"message": BOOK_REQUEST, "thread_id": "thread_p1b4_01"},
+            json={"message": BOOK_REQUEST,
+                  "thread_id": "1b4000000000000000000000000000a1"},
         )
 
     body = response.json()
@@ -507,8 +508,10 @@ def test_p1b_10_server_generates_thread_id(monkeypatch):
     int(seen["thread_id"], 16)  # uuid4 hex
 
 
-@pytest.mark.parametrize("bad_id", ["short", "has space here", "x" * 65,
-                                    "semi;colon1", "../../etc/pwd"])
+# Only server-issued ids (uuid4 hex) are accepted.
+@pytest.mark.parametrize("bad_id", ["aaaaaaaa", "short", "has space here",
+                                    "x" * 65, "semi;colon1", "../../etc/pwd",
+                                    "ABCDEF0123456789ABCDEF0123456789"])
 def test_p1b_10_rejects_bad_thread_id(monkeypatch, bad_id):
     from fastapi.testclient import TestClient
 

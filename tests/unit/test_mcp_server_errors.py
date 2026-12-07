@@ -179,3 +179,14 @@ def test_reply_uses_the_entry_source():
 
     listed = json.loads(drug_safety_mcp.list_known_interactions())
     assert all(item["source"] for item in listed["interactions"])
+
+
+def test_hospital_db_connection_has_a_timeout(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(hospital_db_mcp, "DATABASE_URL", "postgresql://x/y")
+    monkeypatch.setattr(hospital_db_mcp.psycopg, "connect",
+                        lambda url, **kwargs: seen.update(kwargs))
+
+    hospital_db_mcp.get_connection()
+
+    assert seen == {"connect_timeout": 5}

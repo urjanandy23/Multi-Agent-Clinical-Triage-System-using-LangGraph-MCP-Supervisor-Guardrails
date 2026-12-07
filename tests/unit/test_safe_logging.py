@@ -85,3 +85,21 @@ def test_app_startup_configures_logging(monkeypatch):
 
     with TestClient(app_module.app):
         assert any(getattr(h, "_clinical_safe", False) for h in root.handlers)
+
+
+def test_openfda_api_key_is_not_logged_at_debug(monkeypatch, capsys):
+    root = logging.getLogger()
+    urllib3_logger = logging.getLogger("urllib3")
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.setattr(urllib3_logger, "level", urllib3_logger.level)
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+
+    safe_logging.configure_logging()
+    # What urllib3 logs for every request: the full URL with its query.
+    logging.getLogger("urllib3.connectionpool").debug(
+        '%s "GET /drug/label.json?search=x&api_key=%s HTTP/1.1" 200',
+        "https://api.fda.gov:443", "FAKEKEY12345",
+    )
+
+    assert "FAKEKEY12345" not in capsys.readouterr().err

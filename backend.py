@@ -41,8 +41,9 @@ from mcp_client import get_clinical_tool, get_llm
 from prompts import build_final_prompt
 
 logger = logging.getLogger("clinical.backend")
-# One line per booking / cancellation outcome: event, outcome and booking
-# reference only, never a patient name or contact.
+# One line per booking / cancellation outcome, refused (429) request and
+# emergency / self-harm escalation: event, outcome and booking reference
+# only, never message text, a patient name or a contact.
 audit_logger = logging.getLogger("clinical.audit")
 
 
@@ -692,6 +693,7 @@ async def input_guardrail(state: ClinicalState) -> dict:
 
     # Self-harm: a fixed reply (emergency.self_harm_reply), never the LLM.
     if validation["self_harm_detected"]:
+        audit("escalation", "self_harm", None)
         return {
             "normalized_input": validation["normalized_input"],
             "guardrail_allowed": True,
@@ -710,6 +712,7 @@ async def input_guardrail(state: ClinicalState) -> dict:
         }
 
     if validation["emergency_detected"]:
+        audit("escalation", "emergency", None)
         return {
             "normalized_input": validation["normalized_input"],
             "guardrail_allowed": True,
