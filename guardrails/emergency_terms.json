@@ -31,7 +31,10 @@
     "bleeding that will not stop": [
       "(?:severe|heavy|uncontrolled|uncontrollable|profuse)\\s+bleeding",
       "bleeding\\s+(?:that\\s+)?(?:won't|wont|will\\s+not|doesn't|does\\s+not|isn't|is\\s+not)\\s+stop(?:ping)?",
-      "(?:can't|cannot)\\s+stop\\s+(?:the\\s+)?bleeding"
+      "(?:can't|cannot)\\s+stop\\s+(?:the\\s+)?bleeding",
+      "bleeding(?:[\\s,]+\\w+){1,4}?[\\s,]+(?:won't|wont|will\\s+not|doesn't|does\\s+not|isn't|is\\s+not|hasn't|has\\s+not|can't|cannot)\\s+stop(?:ping|ped)?",
+      "(?:won't|wont|will\\s+not|doesn't|does\\s+not|isn't|is\\s+not|hasn't|has\\s+not|can't|cannot)\\s+stop(?:ped)?\\s+bleeding",
+      "keeps?\\s+(?:on\\s+)?bleeding"
     ],
     "coughing or vomiting blood": [
       "(?:cough(?:ing|ed|s)?|vomit(?:ing|ed|s)?|throw(?:ing|s)?\\s+up|threw\\s+up|spit(?:ting)?)\\s+(?:up\\s+)?blood",

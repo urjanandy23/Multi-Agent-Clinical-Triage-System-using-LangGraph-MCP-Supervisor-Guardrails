@@ -246,6 +246,8 @@ ruff check .
 - **Connection pooling and MCP session reuse are not done.** The hospital MCP server opens a database connection per call, and each MCP tool call starts a new server subprocess.
 - **Old bookings without a contact cannot be cancelled** through the assistant.
 - **Names and contacts reach the LLM provider**, because routing sends the whole message to Groq (see Privacy).
+- **Misspellings are not handled.** Emergency phrases, injection patterns, routing keywords and drug names are matched as written, so "chest pian" or "ibuprofin" is missed.
+- **Injection detection is pattern-based.** It blocks known phrasings (ignore previous instructions, developer mode, DAN, "pretend you have no rules" and similar); a reworded attack can get past it and reach the LLM as user data.
 
 ## License
 

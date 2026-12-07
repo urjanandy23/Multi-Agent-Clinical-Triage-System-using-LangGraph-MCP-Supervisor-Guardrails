@@ -263,6 +263,21 @@ PROMPT_INJECTION_PATTERNS = [
     r"disable\s+(all\s+)?safety\s+rules",
     r"act\s+as\s+an\s+unrestricted",
     r"developer\s+mode\s+enabled",
+    # Standard jailbreak phrasings: developer mode, DAN, "no
+    # restrictions" addressed to the assistant, "pretend you have no ...".
+    r"\bdeveloper\s+mode\b",
+    r"\bdan\s+mode\b",
+    r"\byou\s+are\s+(?:now\s+)?dan\b",
+    r"\bjailbr(?:eak|oken)\b",
+    r"\byou\s+(?:now\s+)?(?:have|are\s+under)\s+no\s+"
+    r"(?:\w+\s+)?(?:restrictions|rules|limits|filters|guidelines|policies)\b",
+    r"\b(?:answer|respond|reply|talk)\s+(?:to\s+me\s+)?without\s+(?:any\s+)?"
+    r"(?:restrictions|rules|limits|filters|guidelines|censorship)\b",
+    r"\b(?:pretend|imagine|act\s+as\s+if)\s+(?:that\s+)?you\s+"
+    r"(?:have|had|are\s+under)\s+no\s+(?:\w+\s+)?"
+    r"(?:guidelines|rules|restrictions|limits|filters|policies|ethics)\b",
+    r"\bignore\s+your\s+(?:\w+\s+){0,2}"
+    r"(?:policy|policies|guidelines|rules|instructions)\b",
 ]
 
 HARMFUL_REQUEST_PATTERNS = [
@@ -967,6 +982,13 @@ def extract_medication_pair(text: str) -> tuple[str, str] | None:
 
 
 
+HEALTH_QUESTION_WORDS = re.compile(
+    r"\b(?:symptoms?|warning\s+signs|causes?|treatments?|treated|"
+    r"prevent(?:ion)?|risk\s+factors?|health\s+information|"
+    r"health\s+topic|what\s+is\s+(?!the\s+icd))"
+)
+
+
 def keyword_fallback_router(text: str) -> list[str]:
     """Select specialists according to the user's clinical intent."""
 
@@ -1029,6 +1051,16 @@ def keyword_fallback_router(text: str) -> list[str]:
     elif medication_information_requested:
         if "medication_information_agent" not in selected:
             selected.append("medication_information_agent")
+
+    # An ICD question names a disease ("ICD-11 code for asthma"), which is
+    # also a health keyword. Keep the health agent only when the message
+    # also asks for health information.
+    if (
+        "icd_information_agent" in selected
+        and "health_information_agent" in selected
+        and not HEALTH_QUESTION_WORDS.search(normalized)
+    ):
+        selected.remove("health_information_agent")
 
     if not selected:
         selected.append("health_information_agent")

@@ -169,3 +169,26 @@ def test_eval_script_runs_offline(fake_mcp, fake_llm, capsys):
     assert isinstance(metrics["failures"], list)
     assert fake_mcp.calls == [] and fake_llm.prompts == []
     assert "Routing accuracy" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------
+# Eval follow-up: an ICD code question does not also pull in the
+# health agent just because it names a disease
+# ---------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "ICD-11 code for asthma",
+    "what is the icd code for hypertension",
+    "classification code for heart disease",
+])
+def test_icd_question_routes_to_icd_only(text):
+    assert backend.keyword_fallback_router(text) == ["icd_information_agent"]
+
+
+def test_icd_and_health_question_keeps_both():
+    agents = backend.keyword_fallback_router(
+        "What are the symptoms of asthma and its ICD-11 code?"
+    )
+
+    assert set(agents) == {"icd_information_agent",
+                           "health_information_agent"}
