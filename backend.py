@@ -3549,6 +3549,20 @@ def sanitize_retrieved_text(text: str) -> str:
     return re.sub(r" *\n\s*\n\s*", "\n\n", text).strip()
 
 
+# The names the model sees (and cites) for each block.
+SOURCE_NAMES = {
+    "drug_safety_result": "drug interaction dataset",
+    "medication_info_result": "openFDA label and MedlinePlus drug information",
+    "health_information_result": "MedlinePlus",
+    "icd_information_result": "WHO ICD-11",
+    "hospital_results": "hospital database",
+    "doctor_results": "hospital database",
+    "available_slots": "hospital database",
+    "appointment_result": "hospital database",
+    "specialist_errors": "service errors",
+}
+
+
 def retrieved_sources_block(specialist_data: dict) -> str:
     """Each retrieved result in its own <retrieved_source> block."""
 
@@ -3567,7 +3581,7 @@ def retrieved_sources_block(specialist_data: dict) -> str:
                 text = _truncate(text, retrieved_source_max_chars())
 
             blocks.append(
-                f'<retrieved_source name="{name}">\n'
+                f'<retrieved_source name="{SOURCE_NAMES[name]}">\n'
                 f"{text}\n"
                 "</retrieved_source>"
             )

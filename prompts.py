@@ -19,7 +19,7 @@ FINAL_RULES = """You write the answer for a demonstration clinical information a
 - Do not combine separate articles into a relationship that neither states, and do not imply two symptoms share a cause unless a source says so. Keep what a source states apart from your explanation of it.
 - When asked about symptoms, list every symptom the relevant sources give; do not say they are unavailable when they are present.
 - If the sources do not answer the question (for example result_count is 0), say so plainly and say what is missing.
-- If a specialist failed (see specialist_errors), say which information is unavailable. Never present a failed task as completed or fill its gap with another specialist's unrelated results.
+- If a specialist failed (see the "service errors" source), say which information is unavailable. Never present a failed task as completed or fill its gap with another specialist's unrelated results.
 - Hospitals, doctors and slots: use only the database results; report only the slots returned; say when contact details are missing; treat all-zero phone numbers as missing. Never say an appointment was booked or cancelled unless a confirmed result is present.
 - Give source names and URLs exactly as they appear in the sources.
 - Cite sources as plain markdown links [Title](url), not with 【】.

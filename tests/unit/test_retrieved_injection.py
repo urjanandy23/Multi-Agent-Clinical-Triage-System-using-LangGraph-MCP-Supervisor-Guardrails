@@ -66,8 +66,19 @@ def test_sources_block_wraps_each_source():
     })
 
     assert block.count(OPEN) == 1 == block.count(CLOSE)
-    assert '<retrieved_source name="health_information_result">' in block
+    assert '<retrieved_source name="MedlinePlus">' in block
     assert "not a source" not in block
+
+
+def test_source_blocks_use_plain_source_names():
+    fields = (*backend.OUTPUT_SOURCE_FIELDS, "specialist_errors")
+    block = backend.retrieved_sources_block({f: "text" for f in fields})
+
+    for field in fields:
+        assert field not in block
+    for name in ("MedlinePlus", "openFDA label", "WHO ICD-11",
+                 "hospital database", "drug interaction dataset"):
+        assert name in block
 
 
 def assert_only_inside_blocks(prompt: str, needle: str):
