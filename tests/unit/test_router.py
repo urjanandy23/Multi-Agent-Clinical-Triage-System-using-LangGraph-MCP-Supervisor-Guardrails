@@ -1,6 +1,7 @@
 """P2-3: LLM router with keyword fallback."""
 
 import json
+import re
 from datetime import date, timedelta
 
 import groq
@@ -224,6 +225,50 @@ async def test_slots_without_a_date_ask_for_it_without_the_llm(fake_llm, fake_mc
     assert not any(ch.isdigit() for ch in result["answer"].replace("YYYY-MM-DD", ""))
     assert fake_llm.prompts == []
     assert not fake_mcp.called("find_available_slots")
+
+
+MEERA = json.dumps([{
+    "doctor_id": 1, "doctor_name": "Dr. Meera Patel",
+    "specialization": "Cardiologist", "hospital": "City Care Hospital",
+    "city": "Bhopal", "department": "Cardiology",
+    "consultation_fee": "800.00"}])
+SLOTS = json.dumps({
+    "doctor_id": 1, "doctor_name": "Dr. Meera Patel",
+    "specialization": "Cardiologist", "hospital": "City Care Hospital",
+    "date": "2026-12-14", "timezone": "Asia/Kolkata",
+    "available_slots": ["2026-12-14T09:00:00+05:30",
+                        "2026-12-14T13:30:00+05:30"],
+    "slot_count": 2})
+
+
+async def test_slot_list_is_shown_verbatim_without_the_llm(fake_llm, fake_mcp):
+    fake_mcp.responses["search_doctors"] = MEERA
+    fake_mcp.responses["find_available_slots"] = SLOTS
+    fake_llm.structured["RouterDecision"] = decision("hospital_agent")
+
+    result = await backend.run_clinical_agent(
+        "Show Dr. Meera Patel's slots on 2026-12-14", "thread_slots_list")
+
+    assert fake_llm.prompts == []
+    assert "Dr. Meera Patel (City Care Hospital) on 2026-12-14" in result["answer"]
+    assert "- 09:00" in result["answer"] and "- 13:30" in result["answer"]
+    assert set(re.findall(r"\d{4}-\d{2}-\d{2}", result["answer"])) == {"2026-12-14"}
+
+
+async def test_hospital_and_health_question_still_uses_the_llm(fake_llm, fake_mcp):
+    fake_mcp.responses["search_doctors"] = MEERA
+    fake_mcp.responses["search_health_topics"] = json.dumps({"results": [
+        {"title": "Asthma", "url": "https://medlineplus.gov/asthma.html",
+         "summary": "Asthma symptoms include wheezing."}]})
+    fake_llm.structured["RouterDecision"] = decision(
+        "hospital_agent", "health_information_agent")
+
+    result = await backend.run_clinical_agent(
+        "Find a cardiologist and what are the symptoms of asthma",
+        "thread_mixed")
+
+    assert len(fake_llm.prompts) == 1
+    assert result["answer"].startswith("Mock LLM answer.")
 
 
 async def test_icd_code_question_looks_up_the_code(fake_mcp):

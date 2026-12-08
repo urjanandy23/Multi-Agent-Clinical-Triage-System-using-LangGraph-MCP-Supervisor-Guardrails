@@ -1988,6 +1988,22 @@ async def find_slots(text: str) -> dict:
     if is_service_error(result):
         errors.append("hospital_agent: " + result)
 
+    # Fixed text from the tool's own fields; shown without the model.
+    data = parse_tool_json(result)
+
+    if isinstance(data, dict) and isinstance(data.get("available_slots"), list):
+        who = data.get("doctor_name") or "this doctor"
+
+        if data.get("hospital"):
+            who += f" ({data['hospital']})"
+
+        times = [slot[11:16] for slot in data["available_slots"]]
+        result = (
+            f"Available slots for {who} on {data['date']}:\n"
+            + "\n".join(f"- {t}" for t in times)
+            if times else f"No available slots for {who} on {data['date']}."
+        )
+
     return {
         "available_slots": result,
         "specialist_errors": errors,
@@ -3281,6 +3297,18 @@ async def final_response_agent(state: ClinicalState) -> dict:
             "final_answer": state["appointment_result"],
             "answer_source": "verbatim",
             "workflow_status": "awaiting_details",
+        }
+
+    # A slot list is fixed text from the database result, shown as is.
+    if (
+        state.get("selected_agents") == ["hospital_agent"]
+        and state.get("available_slots")
+        and not state.get("specialist_errors")
+    ):
+        return {
+            "final_answer": state["available_slots"],
+            "answer_source": "verbatim",
+            "workflow_status": "completed",
         }
 
     # Nothing relevant on MedlinePlus: ask for the topic instead of letting
