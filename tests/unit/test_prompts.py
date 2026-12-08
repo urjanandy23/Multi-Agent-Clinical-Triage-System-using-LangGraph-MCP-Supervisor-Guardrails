@@ -1,7 +1,6 @@
 """P3-5: the final-answer prompt lives in prompts.py, in grouped sections.
 
-These tests check structure only. Whether the model behaves the same is
-checked manually with scripts/smoke_llm.py --compare-prompts.
+These tests check structure only.
 """
 
 import prompts

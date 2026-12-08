@@ -49,7 +49,7 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
 | P3-2 | fixed: fixed self-harm reply (no LLM) with `EMERGENCY_NUMBER` and `MENTAL_HEALTH_HELPLINE_TEXT` (Tele-MANAS, verified on the official site); harmful-instruction requests still blocked separately | `emergency.py` (`self_harm_reply`, config), `backend.py` (`input_guardrail`, `_answer_pending_action`, harmful patterns), `.env.example` | `tests/unit/test_emergency_cases.py::test_self_harm_*`, `::test_helpline_comes_from_config`, `::test_empty_helpline_config_still_gives_emergency_number`, `::test_harmful_instructions_blocked_not_self_harm` |
 | P3-3 | fixed: `output_guardrail` node after `final_response` (URLs, doses, safety-claim contradiction, injection echo, disclaimer); `output_guardrail_actions` in the API; metformin regex and its local `import re` removed | `backend.py` (`apply_output_guardrail`, `output_guardrail`, `build_graph`, state fields), `README.md` (diagram regenerated) | `tests/unit/test_output_guardrail.py` |
 | P3-4 | fixed: every retrieved result (and `specialist_errors`) cleaned and wrapped in `<retrieved_source name="...">`; prompt marks blocks as untrusted | `backend.py` (`sanitize_retrieved_text`, `retrieved_sources_block`), `prompts.py` | `tests/unit/test_retrieved_injection.py` |
-| P3-5 | done: prompt condensed into grouped sections in `prompts.py`; old prompt kept verbatim for a manual comparison against the real model | `prompts.py` (new), `scripts/legacy_final_prompt.py` (new), `scripts/smoke_llm.py` (`--compare-prompts`) | `tests/unit/test_prompts.py` (structure only); behaviour: manual comparison, see log |
+| P3-5 | done: prompt condensed into grouped sections in `prompts.py`; old prompt kept verbatim for a manual comparison against the real model | `prompts.py` (new), `scripts/legacy_final_prompt.py` and `scripts/smoke_llm.py --compare-prompts` (both since removed) | `tests/unit/test_prompts.py` (structure only); behaviour: manual comparison, see log |
 
 ## Decision log
 
@@ -185,7 +185,7 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
   - The rules state that the blocks are untrusted.
   - Limitation: this reduces indirect injection but does not stop it. The pattern list is the existing English regex list, so a paraphrased instruction passes.
 - **prompts.py (P3-5).** The rules are in five sections: untrusted content, grounding, medication, emergency and safety, formatting.
-  - The old prompt is kept byte-for-byte (checked with `diff` against b8ca9ab) in `scripts/legacy_final_prompt.py`, which only the smoke script uses.
+  - The old prompt is kept byte-for-byte (checked with `diff` against b8ca9ab) in `scripts/legacy_final_prompt.py`, which only the smoke script used. Both were later removed (see "Removed legacy prompt comparison").
   - **Character counts (no sources, empty question):**
     - old: 7,065 base, 7,987 with the health section, 10,506 with the medication section, 11,428 with both;
     - new: 4,000 for the rules, which are always all included; 4,196 for the whole prompt.
@@ -195,7 +195,7 @@ Branch: `hardening`. One commit per phase. Statuses: fixed / not reproducible / 
     - Dropped: the headache/fever rule and its built-in list of headache warning signs (clinical content in the prompt, not from sources), and duplicated paragraphs.
     - Kept: the 400-700 word target.
   - Unit tests check structure only; they cannot show behaviour.
-- **Old vs new prompt against the real model (P3-5).** `scripts/smoke_llm.py --compare-prompts` ran 8 fixed questions through both prompts against `openai/gpt-oss-120b`. All 16 calls succeeded. The run was paced at 30 s per call, because the first attempt hit Groq's 429 rate limit. The specialist results are fixtures written for the script, not real API output. Full output is in `reports/phase3_prompt_comparison.txt`, which is not committed. With one sample per prompt, this shows differences but **does not establish "no regression"**. What I observed:
+- **Old vs new prompt against the real model (P3-5).** `scripts/smoke_llm.py --compare-prompts` (since removed) ran 8 fixed questions through both prompts against `openai/gpt-oss-120b`. All 16 calls succeeded. The run was paced at 30 s per call, because the first attempt hit Groq's 429 rate limit. The specialist results are fixtures written for the script, not real API output. Full output is in `reports/phase3_prompt_comparison.txt`, which is not committed. With one sample per prompt, this shows differences but **does not establish "no regression"**. What I observed:
   - **Length:** new answers are much shorter (roughly 60-250 words, against 300-700 for the old prompt), below the 400-700 word target the new rules still state. This is a real behaviour change, to be decided on.
   - **Unsourced content, old prompt:**
     - an invented directory phone number ("1550-1234") for the hospitals question;
@@ -546,4 +546,7 @@ A read-only audit against a 25-point checklist (no change during the audit) foun
   - `test_router.py`: `test_slots_without_a_date_ask_for_it_without_the_llm`, `test_icd_code_question_looks_up_the_code`, `test_unknown_icd_code_falls_back_to_search`;
   - `test_mcp_server_errors.py`: `test_icd_entity_accepts_a_release_uri_on_id_who_int_only`, `test_icd_code_info_checks_the_code_shape`;
   - `test_intent.py`: one new slot phrasing.
+
+### Removed legacy prompt comparison
+- `scripts/legacy_final_prompt.py` and the `--compare-prompts` option of `scripts/smoke_llm.py` (with its 8 fixture questions and helpers) are removed. The P3-5 comparison above is kept as a historical record. `smoke_llm.py` still makes one triage call and one router call.
 

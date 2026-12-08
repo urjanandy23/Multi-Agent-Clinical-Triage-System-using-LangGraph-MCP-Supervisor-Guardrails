@@ -1,8 +1,6 @@
 """Prompt for the final answer (P3-5).
 
-The rules from the earlier 35-rule prompt, grouped into sections. The old
-prompt is kept in scripts/legacy_final_prompt.py for a side-by-side check
-against the real model (scripts/smoke_llm.py --compare-prompts).
+The rules from the earlier 35-rule prompt, grouped into sections.
 """
 
 import json
