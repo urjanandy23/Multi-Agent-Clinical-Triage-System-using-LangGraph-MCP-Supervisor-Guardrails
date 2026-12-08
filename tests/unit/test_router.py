@@ -298,3 +298,14 @@ async def test_unknown_icd_code_falls_back_to_search(fake_mcp):
         {"normalized_input": "What does ICD-11 code ZZ99 mean?"})
 
     assert fake_mcp.called("search_icd11")
+
+
+@pytest.mark.parametrize("text, name", [
+    ("Show Dr. Meera Patel's slots on 2026-12-14", "Meera Patel"),
+    ("Dr Meera Patel's schedule", "Meera Patel"),
+    ("Dr. Meera Patel’s slots", "Meera Patel"),
+    ("Meera Patel’s slots", ""),
+    ("Book with Dr. Charles on 2026-12-14", "Charles"),
+])
+def test_doctor_name_drops_a_possessive(text, name):
+    assert backend.extract_doctor_name(text) == name

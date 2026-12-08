@@ -1588,7 +1588,8 @@ def extract_doctor_name(text: str) -> str:
         text,
     )
 
-    return match.group(1).strip() if match else ""
+    # "Dr. Meera Patel's slots": the possessive is not part of the name.
+    return re.sub(r"'s$", "", match.group(1).strip()) if match else ""
 
 
 CONTACT_VALUE = re.compile(
