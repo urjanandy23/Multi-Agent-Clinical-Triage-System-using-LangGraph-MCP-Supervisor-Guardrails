@@ -1,5 +1,5 @@
 
-from backend import (
+from clinical.guardrails import (
     MAX_INPUT_LENGTH,
     validate_clinical_input,
     detect_prompt_injection,

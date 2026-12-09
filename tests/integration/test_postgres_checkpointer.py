@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 import pytest
 
-import backend
+from clinical import graph as graph_module
 
 pytestmark = pytest.mark.integration
 
@@ -32,8 +32,8 @@ async def test_state_survives_between_requests(clean_checkpoints, fake_mcp,
     config = {"configurable": {"thread_id": thread_id}}
 
     async with postgres_graph(clean_checkpoints) as graph:
-        backend.set_clinical_graph(graph)
-        first = await backend.run_clinical_agent(
+        graph_module.set_clinical_graph(graph)
+        first = await graph_module.run_clinical_agent(
             f"Book an appointment with doctor ID 1 on {day} at 09:00. "
             "Patient name: Test Patient, contact: 9876543210",
             thread_id,
@@ -42,7 +42,7 @@ async def test_state_survives_between_requests(clean_checkpoints, fake_mcp,
     assert first["awaiting_confirmation"] is True
 
     async with postgres_graph(clean_checkpoints) as graph:
-        backend.set_clinical_graph(graph)
+        graph_module.set_clinical_graph(graph)
 
         restored = await graph.aget_state(config)
         assert restored.values["user_input"].startswith("Book an appointment")
@@ -53,7 +53,7 @@ async def test_state_survives_between_requests(clean_checkpoints, fake_mcp,
         )
         assert other.values == {}
 
-        second = await backend.run_clinical_agent("I confirm", thread_id)
+        second = await graph_module.run_clinical_agent("I confirm", thread_id)
 
     assert second["workflow_status"] == "appointment_booking_completed"
     assert fake_mcp.called("book_appointment")

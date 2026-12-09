@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 import pytest
 
-import backend
+from clinical import appointments, specialists, graph as graph_module
 
 
 def next_weekday(weekday: int) -> date:
@@ -66,7 +66,7 @@ def booking_services(fake_mcp):
 
 
 async def ask(text, thread_id, confirm=None, action_id=None):
-    return await backend.run_clinical_agent(
+    return await graph_module.run_clinical_agent(
         user_input=text, thread_id=thread_id, confirm=confirm,
         action_id=action_id,
     )
@@ -157,7 +157,7 @@ async def test_ui_buttons_confirm_and_cancel(booking_services):
 
 async def test_confirmation_after_ttl_fails_safely(booking_services, monkeypatch):
     clock = {"now": 1_000_000.0}
-    monkeypatch.setattr(backend, "current_time", lambda: clock["now"])
+    monkeypatch.setattr(appointments, "current_time", lambda: clock["now"])
     monkeypatch.setenv("PENDING_ACTION_TTL_SECONDS", "600")
 
     await ask(BOOK_REQUEST, "thread_ttl_0001")
@@ -172,7 +172,7 @@ async def test_confirmation_after_ttl_fails_safely(booking_services, monkeypatch
 
 async def test_confirmation_within_ttl_succeeds(booking_services, monkeypatch):
     clock = {"now": 1_000_000.0}
-    monkeypatch.setattr(backend, "current_time", lambda: clock["now"])
+    monkeypatch.setattr(appointments, "current_time", lambda: clock["now"])
 
     await ask(BOOK_REQUEST, "thread_ttl_0002")
     clock["now"] += 599
@@ -229,7 +229,7 @@ async def test_read_only_requests_need_no_confirmation(fake_mcp):
     ("", False),
 ])
 def test_affirmative_classifier(reply, expected):
-    assert backend.is_affirmative_reply(reply) is expected
+    assert appointments.is_affirmative_reply(reply) is expected
 
 
 async def test_unavailable_slot_never_reaches_confirmation(booking_services):
@@ -299,7 +299,7 @@ async def test_several_matching_doctors_asks_which(booking_services):
                  department="Dermatology")
     booking_services.responses["search_doctors"] = json.dumps([MEERA, other])
 
-    result = await backend.hospital_agent({
+    result = await appointments.hospital_agent({
         "normalized_input": f"Book Dr. Meera on {DAY} at 10:00 for Test Patient",
     })
 
@@ -312,7 +312,7 @@ async def test_several_matching_doctors_asks_which(booking_services):
 async def test_unknown_doctor_name(booking_services):
     booking_services.responses["search_doctors"] = json.dumps([])
 
-    result = await backend.hospital_agent({
+    result = await appointments.hospital_agent({
         "normalized_input": f"Book Dr. Nobody on {DAY} at 10:00 for Test Patient",
     })
 
@@ -323,7 +323,7 @@ async def test_unknown_doctor_name(booking_services):
 
 async def test_threads_have_separate_state(fake_mcp):
     fake_mcp.responses["search_hospitals"] = json.dumps([])
-    graph = backend.get_clinical_graph()
+    graph = graph_module.get_clinical_graph()
 
     await ask("Find hospitals in Bhopal", "thread_state_A1")
 
@@ -347,7 +347,7 @@ async def test_new_turn_does_not_reuse_previous_results(fake_mcp):
     await ask("Find hospitals in Bhopal", "thread_reset_01")
     await ask("What are the symptoms of diabetes?", "thread_reset_01")
 
-    state = await backend.get_clinical_graph().aget_state(
+    state = await graph_module.get_clinical_graph().aget_state(
         {"configurable": {"thread_id": "thread_reset_01"}}
     )
 
@@ -360,9 +360,9 @@ async def test_status_not_derived_from_text(monkeypatch):
         # Prose mentions confirmation, but no structured status is set.
         return {"appointment_result": "awaiting_confirmation is mentioned"}
 
-    monkeypatch.setitem(backend.SPECIALIST_FUNCTIONS, "hospital_agent", hospital)
+    monkeypatch.setitem(specialists.SPECIALIST_FUNCTIONS, "hospital_agent", hospital)
 
-    result = await backend.specialist_orchestrator({
+    result = await specialists.specialist_orchestrator({
         "selected_agents": ["hospital_agent"],
     })
 

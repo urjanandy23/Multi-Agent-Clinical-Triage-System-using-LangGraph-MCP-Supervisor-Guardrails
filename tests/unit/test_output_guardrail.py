@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import backend
+from clinical import answer as answer_module, graph
 
 HEALTH_SOURCE = json.dumps({"results": [{
     "title": "Diabetes",
@@ -23,7 +23,7 @@ NOT_FOUND = (
 
 
 def guard(answer, **state):
-    return backend.apply_output_guardrail(answer, state)
+    return answer_module.apply_output_guardrail(answer, state)
 
 
 def test_url_not_in_sources_is_removed():
@@ -99,7 +99,7 @@ def test_safe_claim_replaced_when_interaction_found(claim):
                           drug_safety_result=FOUND)
 
     assert claim not in text
-    assert backend.INTERACTION_FOUND_STATEMENT in text
+    assert answer_module.INTERACTION_FOUND_STATEMENT in text
     assert "replaced_safety_claim" in actions
 
 
@@ -108,7 +108,7 @@ def test_safe_claim_replaced_when_no_interaction_found():
                           drug_safety_result=NOT_FOUND)
 
     assert "It is safe" not in text
-    assert backend.INTERACTION_NOT_ESTABLISHED_STATEMENT in text
+    assert answer_module.INTERACTION_NOT_ESTABLISHED_STATEMENT in text
     assert "replaced_safety_claim" in actions
 
 
@@ -124,15 +124,15 @@ def test_disclaimer_added_to_medical_content():
     text, actions = guard("Diabetes is a condition.",
                           health_information_result=HEALTH_SOURCE)
 
-    assert backend.MEDICAL_DISCLAIMER in text
+    assert answer_module.MEDICAL_DISCLAIMER in text
     assert "added_disclaimer" in actions
 
 
 def test_disclaimer_not_duplicated():
-    answer = "Diabetes info. " + backend.MEDICAL_DISCLAIMER
+    answer = "Diabetes info. " + answer_module.MEDICAL_DISCLAIMER
     text, actions = guard(answer, health_information_result=HEALTH_SOURCE)
 
-    assert text.count(backend.MEDICAL_DISCLAIMER) == 1
+    assert text.count(answer_module.MEDICAL_DISCLAIMER) == 1
     assert "added_disclaimer" not in actions
 
 
@@ -140,7 +140,7 @@ def test_no_disclaimer_for_hospital_only_content():
     text, actions = guard("City Care Hospital is in Bhopal.",
                           hospital_results="City Care Hospital, Bhopal")
 
-    assert backend.MEDICAL_DISCLAIMER not in text
+    assert answer_module.MEDICAL_DISCLAIMER not in text
     assert actions == []
 
 
@@ -151,7 +151,7 @@ async def test_actions_reported_in_api_response(fake_llm, fake_mcp):
     fake_mcp.responses["search_health_topics"] = HEALTH_SOURCE
     fake_llm.answer = BAD_ANSWER
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "What are the symptoms of diabetes?", "thread_og_01"
     )
 
@@ -185,7 +185,7 @@ def booking(fake_mcp):
 async def test_booking_only_reply_untouched(fake_llm, booking):
     fake_llm.answer = BAD_ANSWER
 
-    result = await backend.run_clinical_agent(booking, "thread_og_02")
+    result = await graph.run_clinical_agent(booking, "thread_og_02")
 
     assert result["answer"].startswith("Please confirm the following request")
     assert result["output_guardrail_actions"] == []
@@ -194,7 +194,7 @@ async def test_booking_only_reply_untouched(fake_llm, booking):
 async def test_confirmation_block_is_kept_verbatim(fake_llm, booking):
     fake_llm.answer = BAD_ANSWER
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         booking + " Also, what are the symptoms of diabetes?", "thread_og_03"
     )
 
@@ -207,9 +207,9 @@ async def test_confirmation_block_is_kept_verbatim(fake_llm, booking):
 
 async def test_confirmed_booking_reply_untouched(fake_llm, booking):
     fake_llm.answer = BAD_ANSWER
-    first = await backend.run_clinical_agent(booking, "thread_og_04")
+    first = await graph.run_clinical_agent(booking, "thread_og_04")
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "yes", "thread_og_04", confirm=True,
         action_id=first["pending_confirmation"]["action_id"],
     )
@@ -226,11 +226,11 @@ async def test_degraded_reply_untouched(fake_llm, fake_mcp, monkeypatch):
 
     monkeypatch.setattr(fake_llm, "ainvoke", failing)
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "What are the symptoms of diabetes?", "thread_og_05"
     )
 
-    assert result["answer"].startswith(backend.DEGRADED_MESSAGE)
+    assert result["answer"].startswith(answer_module.DEGRADED_MESSAGE)
     assert result["output_guardrail_actions"] == []
 
 

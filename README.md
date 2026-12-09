@@ -36,7 +36,7 @@ flowchart LR
 
 ## Workflow
 
-Simplified from the compiled graph (`build_graph().get_graph()` in `backend.py`):
+Simplified from the compiled graph (`build_graph().get_graph()` in `clinical/graph.py`):
 
 ```mermaid
 flowchart TD
@@ -130,7 +130,7 @@ Open http://127.0.0.1:8000/. The health check is at `/health`.
 
 ```text
 app.py                     # FastAPI app: page, /api/clinical, /health, rate limits, security headers
-backend.py                 # LangGraph graph, nodes, specialist agents, guardrails
+clinical/                  # LangGraph graph, nodes, specialist agents, guardrails
 prompts.py                 # Prompt for the final answer
 emergency.py               # Emergency and self-harm detection, fixed replies
 intent.py                  # Booking and cancel intent, booking references

@@ -66,7 +66,7 @@ class FakeLLM:
 
 
 class FakeMCP:
-    """Stand-in for backend.call_mcp_tool.
+    """Stand-in for core.call_mcp_tool.
 
     responses maps tool_name -> str | callable(arguments) -> str.
     Every call is recorded in .calls as (server, tool, arguments).
@@ -95,13 +95,13 @@ class FakeMCP:
 def fake_services(monkeypatch):
     """Isolate every test from the LLM and the MCP servers."""
 
-    import backend
+    from clinical import core, graph
 
     fake_llm = FakeLLM()
     fake_mcp = FakeMCP()
 
-    monkeypatch.setattr(backend, "get_llm", lambda: fake_llm)
-    monkeypatch.setattr(backend, "call_mcp_tool", fake_mcp)
+    monkeypatch.setattr(core, "get_llm", lambda: fake_llm)
+    monkeypatch.setattr(core, "call_mcp_tool", fake_mcp)
 
     # The API's rate-limit counters are process-wide: start each test clean.
     import app
@@ -112,7 +112,7 @@ def fake_services(monkeypatch):
     from langgraph.checkpoint.memory import InMemorySaver
 
     monkeypatch.setattr(
-        backend, "_active_graph", backend.build_graph(InMemorySaver())
+        graph, "_active_graph", graph.build_graph(InMemorySaver())
     )
 
     return {"llm": fake_llm, "mcp": fake_mcp}

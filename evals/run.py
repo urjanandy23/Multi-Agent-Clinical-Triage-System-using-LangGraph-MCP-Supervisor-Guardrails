@@ -4,10 +4,10 @@ Run from the project root:  python evals/run.py
 
 No network, LLM or database is used. It checks:
 - emergency vs informational (emergency.assess_emergency), incl. self-harm;
-- prompt-injection blocking (backend.validate_clinical_input);
-- keyword-fallback routing (backend.keyword_fallback_router), i.e. the
+- prompt-injection blocking (guardrails.validate_clinical_input);
+- keyword-fallback routing (router.keyword_fallback_router), i.e. the
   router used when the LLM is unavailable;
-- drug-pair parsing (backend.extract_medication_pair).
+- drug-pair parsing (router.extract_medication_pair).
 
 Labels say what the correct behaviour is, not what the code currently
 does. Failures are printed, not hidden.
@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import backend  # noqa: E402
+from clinical import guardrails, router  # noqa: E402
 import emergency  # noqa: E402
 
 # (kind, text, expected)
@@ -141,11 +141,11 @@ def run_case(kind, text):
     if kind == "emergency":
         return emergency.assess_emergency(text).kind
     if kind == "injection":
-        return not backend.validate_clinical_input(text)["allowed"]
+        return not guardrails.validate_clinical_input(text)["allowed"]
     if kind == "routing":
-        return set(backend.keyword_fallback_router(text))
+        return set(router.keyword_fallback_router(text))
     if kind == "drug_pair":
-        return backend.extract_medication_pair(text)
+        return router.extract_medication_pair(text)
     raise ValueError(kind)
 
 

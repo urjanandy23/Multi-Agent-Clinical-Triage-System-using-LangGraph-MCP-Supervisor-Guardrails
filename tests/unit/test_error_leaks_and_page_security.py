@@ -8,10 +8,10 @@ details (and a request id) are in the server log.
 import json
 import logging
 
-import backend
+from clinical import core, specialists, graph
 
 # Captured at import, before the autouse fixture replaces it with a fake.
-REAL_CALL_MCP_TOOL = backend.call_mcp_tool
+REAL_CALL_MCP_TOOL = core.call_mcp_tool
 
 SECRET = "SECRET-dsn-postgres://admin:hunter2@db"
 
@@ -35,7 +35,7 @@ async def test_call_mcp_tool_returns_structured_error(monkeypatch, caplog):
     async def get_tool(server_name, tool_name):
         return BrokenTool()
 
-    monkeypatch.setattr(backend, "get_clinical_tool", get_tool)
+    monkeypatch.setattr(core, "get_clinical_tool", get_tool)
 
     with caplog.at_level(logging.ERROR, logger="clinical.backend"):
         result = await REAL_CALL_MCP_TOOL(
@@ -47,7 +47,7 @@ async def test_call_mcp_tool_returns_structured_error(monkeypatch, caplog):
         "service": "hospital_db",
         "kind": "unavailable",
     }
-    assert backend.is_service_error(result)
+    assert core.is_service_error(result)
     assert_no_leak(result)
     assert SECRET in caplog.text
 
@@ -60,7 +60,7 @@ async def test_call_mcp_tool_timeout_kind(monkeypatch):
     async def get_tool(server_name, tool_name):
         return SlowTool()
 
-    monkeypatch.setattr(backend, "get_clinical_tool", get_tool)
+    monkeypatch.setattr(core, "get_clinical_tool", get_tool)
 
     result = await REAL_CALL_MCP_TOOL("rxnorm", "get_rxnorm_drug_details", {})
 
@@ -69,10 +69,10 @@ async def test_call_mcp_tool_timeout_kind(monkeypatch):
 
 def test_is_service_error_no_text_matching():
     # An ordinary answer that mentions "technical detail:" is not an error.
-    assert not backend.is_service_error(
+    assert not core.is_service_error(
         "Technical detail: aspirin is an NSAID."
     )
-    assert backend.is_service_error(json.dumps({"error": "Not found."}))
+    assert core.is_service_error(json.dumps({"error": "Not found."}))
 
 
 async def test_specialist_exception_not_in_response(monkeypatch, fake_mcp,
@@ -81,11 +81,11 @@ async def test_specialist_exception_not_in_response(monkeypatch, fake_mcp,
         raise LeakyError(SECRET)
 
     monkeypatch.setitem(
-        backend.SPECIALIST_FUNCTIONS, "hospital_agent", broken_hospital_agent
+        specialists.SPECIALIST_FUNCTIONS, "hospital_agent", broken_hospital_agent
     )
 
     with caplog.at_level(logging.ERROR, logger="clinical.backend"):
-        result = await backend.run_clinical_agent(
+        result = await graph.run_clinical_agent(
             "Find hospitals in Bhopal", "thread_p43_spec_1"
         )
 
@@ -102,7 +102,7 @@ async def test_inline_specialist_handler_not_in_response(fake_mcp, caplog):
     fake_mcp.responses["search_health_topics"] = broken
 
     with caplog.at_level(logging.ERROR, logger="clinical.backend"):
-        result = await backend.run_clinical_agent(
+        result = await graph.run_clinical_agent(
             "What are the symptoms of diabetes?", "thread_p43_inline1"
         )
 
@@ -116,10 +116,10 @@ async def test_outer_handler_not_in_response(monkeypatch, caplog):
         async def aget_state(self, config):
             raise LeakyError(SECRET)
 
-    monkeypatch.setattr(backend, "_active_graph", BrokenGraph())
+    monkeypatch.setattr(graph, "_active_graph", BrokenGraph())
 
     with caplog.at_level(logging.ERROR, logger="clinical.backend"):
-        result = await backend.run_clinical_agent("hello", "thread_p43_outer1")
+        result = await graph.run_clinical_agent("hello", "thread_p43_outer1")
 
     assert result["workflow_status"] == "error"
     assert result["request_id"] in result["answer"]
@@ -138,7 +138,7 @@ def test_api_500_not_in_response(monkeypatch, caplog):
     async def broken_run(**kwargs):
         raise LeakyError(SECRET)
 
-    monkeypatch.setattr(app_module.backend, "run_clinical_agent", broken_run)
+    monkeypatch.setattr(app_module.graph, "run_clinical_agent", broken_run)
 
     with caplog.at_level(logging.ERROR, logger="clinical.api"):
         with TestClient(app_module.app) as client:
@@ -189,7 +189,7 @@ def test_csp_header_on_page_and_api(monkeypatch):
     async def fake_run(**kwargs):
         return {"answer": "ok"}
 
-    monkeypatch.setattr(app_module.backend, "run_clinical_agent", fake_run)
+    monkeypatch.setattr(app_module.graph, "run_clinical_agent", fake_run)
 
     with client:
         responses = [

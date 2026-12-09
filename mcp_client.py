@@ -36,7 +36,7 @@ _llm = None
 def get_llm() -> ChatGroq:
     """The Groq client, created on first use.
 
-    Importing this module or backend needs no GROQ_API_KEY; only the
+    Importing this module or clinical/ needs no GROQ_API_KEY; only the
     first real LLM call does.
     """
 
@@ -48,7 +48,7 @@ def get_llm() -> ChatGroq:
             api_key=require_env("GROQ_API_KEY"),
             temperature=0,
             # Retries, backoff and timeouts are handled by
-            # backend.invoke_llm; SDK retries would multiply them.
+            # core.invoke_llm; SDK retries would multiply them.
             max_retries=0,
         )
 

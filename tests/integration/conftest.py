@@ -17,7 +17,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-import backend
+from clinical import graph
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -107,7 +107,7 @@ async def _postgres_graph(database_url):
     try:
         saver = AsyncPostgresSaver(pool)
         await saver.setup()
-        yield backend.build_graph(saver)
+        yield graph.build_graph(saver)
     finally:
         await pool.close()
 

@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field
 
-import backend
+from clinical import core, graph
 from intent import detect_appointment_intent
 from mcp_client import MCP_SERVERS, get_clinical_server_tools
 from safe_logging import configure_logging
@@ -89,7 +89,7 @@ async def lifespan(app: FastAPI):
     else:
         checkpointer = InMemorySaver()
 
-    backend.set_clinical_graph(backend.build_graph(checkpointer))
+    graph.set_clinical_graph(graph.build_graph(checkpointer))
     app.state.checkpointer_type = mode
 
     try:
@@ -193,7 +193,7 @@ def _recent(store: dict, key: str, window: float, now: float) -> deque:
 
 
 def _too_many(message: str, retry_after: float) -> JSONResponse:
-    backend.audit("rate_limit", "refused", None)
+    core.audit("rate_limit", "refused", None)
     return JSONResponse(
         status_code=429,
         headers={"Retry-After": str(max(1, int(retry_after) + 1))},
@@ -272,7 +272,7 @@ async def clinical_triage(request_data: ClinicalRequest, request: Request):
 
         thread_id = request_data.thread_id or uuid.uuid4().hex
 
-        result = await backend.run_clinical_agent(
+        result = await graph.run_clinical_agent(
             user_input=user_message,
             thread_id=thread_id,
             confirm=request_data.confirm,

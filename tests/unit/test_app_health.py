@@ -100,7 +100,7 @@ def test_api_passes_thread_and_confirm(client_factory, monkeypatch):
                     action_id=action_id)
         return {"thread_id": thread_id, "answer": "ok"}
 
-    monkeypatch.setattr(app_module.backend, "run_clinical_agent", fake_run)
+    monkeypatch.setattr(app_module.graph, "run_clinical_agent", fake_run)
 
     with client_factory() as client:
         response = client.post(
@@ -138,7 +138,7 @@ def api(monkeypatch):
             ),
         }
 
-    monkeypatch.setattr(app_module.backend, "run_clinical_agent", fake_run)
+    monkeypatch.setattr(app_module.graph, "run_clinical_agent", fake_run)
 
     with TestClient(app_module.app) as client:
         yield client, clock, calls
@@ -208,7 +208,7 @@ def test_successful_cancel_requests_are_not_counted(api, monkeypatch):
         return {"thread_id": thread_id, "answer": "ok",
                 "workflow_status": "awaiting_confirmation"}
 
-    monkeypatch.setattr(app_module.backend, "run_clinical_agent", staged)
+    monkeypatch.setattr(app_module.graph, "run_clinical_agent", staged)
 
     for _ in range(7):
         assert post(client, "Cancel booking K7MZQ2PX4D, contact 9876543210"

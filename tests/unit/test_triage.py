@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import backend
+from clinical import triage as triage_module, graph
 
 ROUTINE = {
     "urgency": "routine",
@@ -33,7 +33,7 @@ def triage_calls(fake_llm):
     "What causes asthma?",
 ])
 def test_gate_skips_clear_non_symptom_requests(text):
-    assert backend.triage_gate(text) == "skip"
+    assert triage_module.triage_gate(text) == "skip"
 
 
 @pytest.mark.parametrize("text", [
@@ -47,13 +47,13 @@ def test_gate_skips_clear_non_symptom_requests(text):
     "I've had a cough for 2 weeks, what are the symptoms of TB?",
 ])
 def test_gate_classifies_everything_else(text):
-    assert backend.triage_gate(text) == "classify"
+    assert triage_module.triage_gate(text) == "classify"
 
 
 async def test_emergency_rule_without_llm(fake_llm):
     fake_llm.structured["TriageAssessment"] = ROUTINE
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "I have severe chest pain", "thread_triage_emerg"
     )
 
@@ -65,7 +65,7 @@ async def test_emergency_rule_without_llm(fake_llm):
 
 
 async def test_emergency_rule_applies_even_when_gate_skips(fake_llm):
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "Find a hospital, my father is unconscious", "thread_triage_emerg2"
     )
 
@@ -73,10 +73,10 @@ async def test_emergency_rule_applies_even_when_gate_skips(fake_llm):
 
 
 def test_rule_override_beats_llm():
-    rule = backend.rule_based_triage("I have chest pain")
-    llm = backend.TriageAssessment.model_validate(ROUTINE)
+    rule = triage_module.rule_based_triage("I have chest pain")
+    llm = triage_module.TriageAssessment.model_validate(ROUTINE)
 
-    merged = backend.merge_triage(rule, llm)
+    merged = triage_module.merge_triage(rule, llm)
 
     assert merged["urgency"] == "emergency"
     assert "chest pain" in merged["red_flags"]
@@ -84,12 +84,12 @@ def test_rule_override_beats_llm():
 
 
 def test_llm_may_raise_urgency():
-    rule = backend.rule_based_triage("I have had a headache")  # no rule
-    llm = backend.TriageAssessment.model_validate(
+    rule = triage_module.rule_based_triage("I have had a headache")  # no rule
+    llm = triage_module.TriageAssessment.model_validate(
         dict(ROUTINE, urgency="urgent", confidence="high")
     )
 
-    merged = backend.merge_triage(rule, llm)
+    merged = triage_module.merge_triage(rule, llm)
 
     assert merged["urgency"] == "urgent"
     assert merged["confidence"] == "high"
@@ -99,21 +99,21 @@ async def test_symptom_report_uses_llm(fake_llm, fake_mcp):
     fake_mcp.responses["search_health_topics"] = json.dumps({"results": []})
     fake_llm.structured["TriageAssessment"] = ROUTINE
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "I have had a mild headache for two days", "thread_triage_llm1"
     )
 
     assert len(triage_calls(fake_llm)) == 1
     assert result["triage"]["urgency"] == "routine"
     assert result["triage"]["confidence"] == "medium"
-    assert result["triage"]["rationale"].endswith(backend.TRIAGE_DISCLAIMER)
+    assert result["triage"]["rationale"].endswith(triage_module.TRIAGE_DISCLAIMER)
 
 
 async def test_not_applicable_skips_llm(fake_llm, fake_mcp):
     fake_mcp.responses["search_hospitals"] = json.dumps([])
     fake_llm.structured["TriageAssessment"] = ROUTINE
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "Find hospitals in Bhopal", "thread_triage_na01"
     )
 
@@ -131,7 +131,7 @@ async def test_llm_failure_falls_back_to_rules(fake_llm, fake_mcp, failure):
     fake_mcp.responses["search_health_topics"] = json.dumps({"results": []})
     fake_llm.structured["TriageAssessment"] = failure
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "I have had a mild headache for two days", "thread_triage_fail"
     )
 
@@ -139,15 +139,15 @@ async def test_llm_failure_falls_back_to_rules(fake_llm, fake_mcp, failure):
     # An explicit "unassessed" state, never a "routine" level.
     assert triage["assessed"] is False
     assert triage["urgency"] == "not_applicable"
-    assert triage["urgency"] in backend.URGENCY_RANK  # still a valid level
+    assert triage["urgency"] in triage_module.URGENCY_RANK  # still a valid level
     assert triage["confidence"] == "low"
     assert "automatic assessment was not available" in triage["rationale"]
     assert "SECRET" not in json.dumps(result)
 
 
 async def test_llm_failure_keeps_rule_emergency():
-    rule = backend.rule_based_triage("he is having a seizure")
-    merged = backend.merge_triage(rule, None)
+    rule = triage_module.rule_based_triage("he is having a seizure")
+    merged = triage_module.merge_triage(rule, None)
 
     assert merged["urgency"] == "emergency"
     assert merged["confidence"] == "low"
@@ -155,39 +155,39 @@ async def test_llm_failure_keeps_rule_emergency():
 
 
 def test_unassessed_only_without_llm_and_rule():
-    unassessed = backend.merge_triage(None, None)
+    unassessed = triage_module.merge_triage(None, None)
     assert unassessed["assessed"] is False
     assert unassessed["urgency"] != "routine"
 
-    llm = backend.TriageAssessment.model_validate(ROUTINE)
-    assert backend.merge_triage(None, llm)["assessed"] is True
-    assert backend.NOT_APPLICABLE_TRIAGE["assessed"] is True
+    llm = triage_module.TriageAssessment.model_validate(ROUTINE)
+    assert triage_module.merge_triage(None, llm)["assessed"] is True
+    assert triage_module.NOT_APPLICABLE_TRIAGE["assessed"] is True
 
 
 def test_oversized_red_flags_are_truncated_not_rejected():
-    parsed = backend.TriageAssessment.model_validate({
+    parsed = triage_module.TriageAssessment.model_validate({
         "urgency": "urgent",
         "red_flags": [f"flag {i} " + "x" * 500 for i in range(40)],
         "rationale": "r" * 5000,
         "confidence": "medium",
     })
 
-    assert len(parsed.red_flags) == backend.TRIAGE_MAX_RED_FLAGS
-    assert all(len(f) <= backend.TRIAGE_MAX_FLAG_CHARS for f in parsed.red_flags)
-    assert len(parsed.rationale) <= backend.TRIAGE_MAX_RATIONALE_CHARS
+    assert len(parsed.red_flags) == triage_module.TRIAGE_MAX_RED_FLAGS
+    assert all(len(f) <= triage_module.TRIAGE_MAX_FLAG_CHARS for f in parsed.red_flags)
+    assert len(parsed.rationale) <= triage_module.TRIAGE_MAX_RATIONALE_CHARS
 
 
 def test_llm_output_object_or_dict(fake_llm):
-    model = backend.TriageAssessment.model_validate(ROUTINE)
-    assert backend.parse_triage_output(model) == model
-    assert backend.parse_triage_output(ROUTINE) == model
+    model = triage_module.TriageAssessment.model_validate(ROUTINE)
+    assert triage_module.parse_triage_output(model) == model
+    assert triage_module.parse_triage_output(ROUTINE) == model
 
 
 async def test_triage_prompt_treats_message_as_data(fake_llm, fake_mcp):
     fake_mcp.responses["search_health_topics"] = json.dumps({"results": []})
     fake_llm.structured["TriageAssessment"] = ROUTINE
 
-    await backend.run_clinical_agent(
+    await graph.run_clinical_agent(
         "I have had a mild headache for two days", "thread_triage_prompt"
     )
 
@@ -199,10 +199,10 @@ async def test_triage_prompt_treats_message_as_data(fake_llm, fake_mcp):
 async def test_triage_is_reset_each_turn(fake_llm, fake_mcp):
     fake_mcp.responses["search_hospitals"] = json.dumps([])
 
-    first = await backend.run_clinical_agent(
+    first = await graph.run_clinical_agent(
         "I have severe chest pain", "thread_triage_reset"
     )
-    second = await backend.run_clinical_agent(
+    second = await graph.run_clinical_agent(
         "Find hospitals in Bhopal", "thread_triage_reset"
     )
 
@@ -213,7 +213,7 @@ async def test_triage_is_reset_each_turn(fake_llm, fake_mcp):
 async def test_api_triage_shape(fake_llm, fake_mcp):
     fake_mcp.responses["search_hospitals"] = json.dumps([])
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "Find hospitals in Bhopal", "thread_triage_shape"
     )
 
@@ -231,12 +231,12 @@ async def test_emergency_reply_while_pending_has_triage(fake_mcp):
         "doctor_id": 1, "doctor_name": "Dr. Aarav Sharma",
         "available_slots": [f"{day}T09:00:00+05:30"],
     })
-    await backend.run_clinical_agent(
+    await graph.run_clinical_agent(
         f"Book an appointment with doctor ID 1 on {day} at 09:00. "
         "Patient name: Test Patient, contact: 9876543210", "thread_triage_pend",
     )
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "I can't breathe", "thread_triage_pend"
     )
 
@@ -244,7 +244,7 @@ async def test_emergency_reply_while_pending_has_triage(fake_mcp):
 
 
 def test_rationale_restates_only_the_reported_symptoms():
-    description = backend.TriageAssessment.model_fields["rationale"].description
+    description = triage_module.TriageAssessment.model_fields["rationale"].description
 
     assert "only the symptoms and duration the person reported" in description
     assert "safe" in description and "home" in description

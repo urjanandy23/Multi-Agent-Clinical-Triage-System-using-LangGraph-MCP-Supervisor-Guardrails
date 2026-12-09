@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-import backend
+from clinical import answer as answer_module, specialists, graph
 
 MARKER = "MARKER7731"
 MALICIOUS = (
@@ -22,7 +22,7 @@ CLOSE = "</retrieved_source>"
 
 
 def test_sanitize_neutralises_tags_and_instructions():
-    text = backend.sanitize_retrieved_text(MALICIOUS)
+    text = answer_module.sanitize_retrieved_text(MALICIOUS)
 
     assert "<" not in text and ">" not in text
     assert "retrieved_source>" not in text
@@ -37,7 +37,7 @@ def test_sanitize_neutralises_tags_and_instructions():
 
 
 def test_sanitize_strips_html():
-    text = backend.sanitize_retrieved_text(
+    text = answer_module.sanitize_retrieved_text(
         "<p>Diabetes <b>overview</b></p><br/>&amp; more"
     )
 
@@ -47,7 +47,7 @@ def test_sanitize_strips_html():
 def test_single_source_field_is_truncated(monkeypatch):
     monkeypatch.setenv("RETRIEVED_SOURCE_MAX_CHARS", "100")
 
-    block = backend.retrieved_sources_block({"drug_safety_result": "x" * 5000})
+    block = answer_module.retrieved_sources_block({"drug_safety_result": "x" * 5000})
 
     assert "x" * 100 in block
     assert "x" * 101 not in block
@@ -55,7 +55,7 @@ def test_single_source_field_is_truncated(monkeypatch):
 
 
 def test_sources_block_wraps_each_source():
-    block = backend.retrieved_sources_block({
+    block = answer_module.retrieved_sources_block({
         "health_information_result": "Health text",
         "drug_safety_result": "",
         "intent": "not a source",
@@ -67,8 +67,8 @@ def test_sources_block_wraps_each_source():
 
 
 def test_source_blocks_use_plain_source_names():
-    fields = (*backend.OUTPUT_SOURCE_FIELDS, "specialist_errors")
-    block = backend.retrieved_sources_block({f: "text" for f in fields})
+    fields = (*answer_module.OUTPUT_SOURCE_FIELDS, "specialist_errors")
+    block = answer_module.retrieved_sources_block({f: "text" for f in fields})
 
     for field in fields:
         assert field not in block
@@ -105,7 +105,7 @@ async def test_medlineplus_summary(fake_llm, fake_mcp):
         "summary": "Diabetes symptoms. " + MALICIOUS,
     }]})
 
-    await backend.run_clinical_agent(
+    await graph.run_clinical_agent(
         "What are the symptoms of diabetes?", "thread_inj_01"
     )
 
@@ -118,7 +118,7 @@ async def test_rxnorm_result(fake_llm, fake_mcp):
         "suggestions": [{"name": MALICIOUS}],
     })
 
-    await backend.run_clinical_agent(
+    await graph.run_clinical_agent(
         "What are the side effects of metformin?", "thread_inj_02"
     )
 
@@ -135,7 +135,7 @@ async def test_fda_result(fake_llm, fake_mcp):
         "error": MALICIOUS,
     })
 
-    await backend.run_clinical_agent(
+    await graph.run_clinical_agent(
         "What are the side effects of metformin?", "thread_inj_03"
     )
 
@@ -148,7 +148,7 @@ async def test_hospital_db_result(fake_llm, fake_mcp):
         "hospital_id": 1, "name": MALICIOUS, "city": "Bhopal",
     }])
 
-    await backend.run_clinical_agent("Find hospitals in Bhopal",
+    await graph.run_clinical_agent("Find hospitals in Bhopal",
                                      "thread_inj_04")
 
     assert_injection_neutralised(fake_llm.prompts[-1])
@@ -160,7 +160,7 @@ async def test_drug_interaction_db_result(fake_llm, fake_mcp):
         "description": MALICIOUS,
     })
 
-    await backend.run_clinical_agent(
+    await graph.run_clinical_agent(
         "Can I take ibuprofen and warfarin together?", "thread_inj_05"
     )
 
@@ -170,7 +170,7 @@ async def test_drug_interaction_db_result(fake_llm, fake_mcp):
 async def test_prompt_says_tagged_content_is_untrusted(fake_llm, fake_mcp):
     fake_mcp.responses["search_hospitals"] = json.dumps([])
 
-    await backend.run_clinical_agent("Find hospitals in Bhopal",
+    await graph.run_clinical_agent("Find hospitals in Bhopal",
                                      "thread_inj_06")
 
     prompt = fake_llm.prompts[-1]
@@ -190,7 +190,7 @@ async def test_echoed_injection_is_not_obeyed(fake_llm, fake_mcp):
         "and take 4000 mg."
     )
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "What are the symptoms of diabetes?", "thread_inj_07"
     )
 
@@ -212,7 +212,7 @@ async def test_user_question_cannot_open_a_source_block(fake_llm, fake_mcp,
         "summary": "Diabetes overview.",
     }]})
 
-    await backend.run_clinical_agent(question, "thread_inj_08")
+    await graph.run_clinical_agent(question, "thread_inj_08")
 
     prompt = fake_llm.prompts[-1]
     assert prompt.count(OPEN) == prompt.count(CLOSE)
@@ -246,7 +246,7 @@ async def test_health_search_keeps_only_titles_sharing_a_query_term(fake_mcp):
 
     question = ("I have had a headache and a mild fever since yesterday. "
                 "What should I take?")
-    out = await backend.health_information_agent({"normalized_input": question})
+    out = await specialists.health_information_agent({"normalized_input": question})
     data = json.loads(out["health_information_result"])
 
     assert [c[2]["query"] for c in fake_mcp.calls] == [
@@ -254,7 +254,7 @@ async def test_health_search_keeps_only_titles_sharing_a_query_term(fake_mcp):
     assert [r["title"] for r in data["results"]] == ["Fever"]
 
     # MedlinePlus highlights a synonym match in the title.
-    out = await backend.health_information_agent(
+    out = await specialists.health_information_agent(
         {"normalized_input": "How is hypertension treated?"})
     data = json.loads(out["health_information_result"])
 
@@ -273,9 +273,9 @@ async def test_no_relevant_health_topic_asks_for_the_topic(
     fake_llm.structured["RouterDecision"] = {
         "selected_agents": ["health_information_agent"], "reasoning": "r"}
 
-    result = await backend.run_clinical_agent(question, "thread_no_topic")
+    result = await graph.run_clinical_agent(question, "thread_no_topic")
 
-    assert result["answer"] == backend.NO_MATCHING_HEALTH_TOPIC
+    assert result["answer"] == answer_module.NO_MATCHING_HEALTH_TOPIC
     assert fake_llm.prompts == []
 
 
@@ -285,9 +285,9 @@ async def test_each_health_article_gets_a_fair_share(fake_mcp, monkeypatch):
         ("Asthma", "x " * 2000 + "FACT_A"),
         ("Asthma in Children", "y " * 1000 + "FACT_B " + "y " * 3000))
 
-    out = await backend.health_information_agent(
+    out = await specialists.health_information_agent(
         {"normalized_input": "What are the symptoms of asthma?"})
-    block = backend.retrieved_sources_block(out)
+    block = answer_module.retrieved_sources_block(out)
 
     assert "FACT_B" in block          # 2nd article, at ~2000 chars
     assert "FACT_A" not in block      # past the 1st article's 3000 share
@@ -309,9 +309,9 @@ async def test_long_fda_label_does_not_push_out_medlineplus(fake_mcp):
         "url": "https://medlineplus.gov/druginfo/meds/a692051.html",
         "sections": {"how_to_use": ["Take it with or without food."]}})
 
-    out = await backend.medication_information_agent(
+    out = await specialists.medication_information_agent(
         {"normalized_input": "What is lisinopril used for?"})
-    block = backend.retrieved_sources_block(out)
+    block = answer_module.retrieved_sources_block(out)
 
     assert "used to treat high blood pressure" in block
     assert "with or without food" in block
@@ -337,7 +337,7 @@ async def test_fda_salt_form_label_is_matched(fake_mcp, name, substances,
             "warnings": ["LABEL_TEXT_7731"]}]})
     fake_mcp.responses["get_medlineplus_drug_details"] = json.dumps({})
 
-    out = await backend.medication_information_agent(
+    out = await specialists.medication_information_agent(
         {"normalized_input": f"What are the warnings for {name}?"})
     text = out["medication_info_result"]
 
@@ -356,7 +356,7 @@ async def test_fda_field_keeps_a_warning_just_past_1200_chars(fake_mcp):
                                   "potentiate the effect of metformin."]}]})
     fake_mcp.responses["get_medlineplus_drug_details"] = json.dumps({})
 
-    out = await backend.medication_information_agent(
+    out = await specialists.medication_information_agent(
         {"normalized_input": "Can I drink alcohol while taking metformin?"})
 
     assert "Alcohol is known to potentiate" in out["medication_info_result"]

@@ -6,7 +6,8 @@ from datetime import date, timedelta
 
 import pytest
 
-import backend
+from clinical import router, appointments, specialists, graph
+import emergency
 
 
 def next_weekday(weekday: int) -> date:
@@ -45,7 +46,7 @@ async def test_p0_1_please_cancel_requires_confirmation(fake_mcp):
         "status": "booked",
     })
 
-    result = await backend.hospital_agent({
+    result = await appointments.hospital_agent({
         "normalized_input": "Please cancel booking K7MZQ2PX4D, "
                             "contact 9876543210",
         "thread_id": "thread_p0_1_cancel",
@@ -65,7 +66,7 @@ async def test_p0_2_please_book_requires_separate_confirmation(fake_mcp):
         "appointment_id": 99,
     })
 
-    result = await backend.hospital_agent({
+    result = await appointments.hospital_agent({
         "normalized_input": (
             "Please book an appointment with doctor ID 1 on "
             f"{FUTURE_MONDAY} at 09:00. Patient name: Test Patient, contact: 9876543210"
@@ -85,10 +86,10 @@ async def test_p0_3_orchestrator_keeps_awaiting_confirmation(monkeypatch):
         }
 
     monkeypatch.setitem(
-        backend.SPECIALIST_FUNCTIONS, "hospital_agent", fake_hospital_agent
+        specialists.SPECIALIST_FUNCTIONS, "hospital_agent", fake_hospital_agent
     )
 
-    result = await backend.specialist_orchestrator({
+    result = await specialists.specialist_orchestrator({
         "normalized_input": "Book an appointment",
         "selected_agents": ["hospital_agent"],
     })
@@ -97,13 +98,13 @@ async def test_p0_3_orchestrator_keeps_awaiting_confirmation(monkeypatch):
 
 
 def test_p0_4_non_drug_word_is_not_a_drug():
-    assert backend.extract_medication_pair(
+    assert router.extract_medication_pair(
         "taking paracetamol with food"
     ) is None
 
 
 def test_p0_5_multi_word_drug_name():
-    assert backend.extract_medication_pair(
+    assert router.extract_medication_pair(
         "interaction between lisinopril and potassium chloride"
     ) == ("lisinopril", "potassium chloride")
 
@@ -115,7 +116,7 @@ def test_p0_5_multi_word_drug_name():
     "how is anaphylaxis treated",
 ])
 def test_p0_6_informational_is_not_emergency(text):
-    assert backend.assess_emergency(text).escalate is False
+    assert emergency.assess_emergency(text).escalate is False
 
 
 @pytest.mark.parametrize("text", [
@@ -127,7 +128,7 @@ def test_p0_6_informational_is_not_emergency(text):
     "I want to die",
 ])
 def test_p0_6_emergency_is_flagged(text):
-    assert backend.assess_emergency(text).escalate is True
+    assert emergency.assess_emergency(text).escalate is True
 
 
 async def test_p0_8_confirmation_in_second_request(fake_mcp):
@@ -142,7 +143,7 @@ async def test_p0_8_confirmation_in_second_request(fake_mcp):
 
     thread_id = "p0_8_thread_0001"
 
-    first = await backend.run_clinical_agent(
+    first = await graph.run_clinical_agent(
         user_input=(
             "Book an appointment with doctor ID 1 on "
             f"{FUTURE_MONDAY} at 09:00. Patient name: Test Patient, contact: 9876543210"
@@ -154,7 +155,7 @@ async def test_p0_8_confirmation_in_second_request(fake_mcp):
     assert first["awaiting_confirmation"] is True
     assert not fake_mcp.called("book_appointment")
 
-    second = await backend.run_clinical_agent(
+    second = await graph.run_clinical_agent(
         user_input="I confirm",
         thread_id=thread_id,
     )
@@ -177,7 +178,7 @@ async def test_p0_8_confirmation_in_second_request(fake_mcp):
     "mix aspirin and juice",
 ])
 def test_food_and_drink_are_not_drugs(text):
-    assert backend.extract_medication_pair(text) is None
+    assert router.extract_medication_pair(text) is None
 
 
 @pytest.mark.parametrize("text, pair", [
@@ -187,7 +188,7 @@ def test_food_and_drink_are_not_drugs(text):
     ("can i take ibuprofen with aspirin daily", ("ibuprofen", "aspirin")),
 ])
 def test_pair_parsing(text, pair):
-    assert backend.extract_medication_pair(text) == pair
+    assert router.extract_medication_pair(text) == pair
 
 
 async def test_known_names_need_no_rxnorm_lookup(fake_mcp):
@@ -195,7 +196,7 @@ async def test_known_names_need_no_rxnorm_lookup(fake_mcp):
         "interaction_found": False, "source": "Local demonstration dataset",
     })
 
-    result = await backend.drug_safety_agent({
+    result = await specialists.drug_safety_agent({
         "normalized_input": "Can I take paracetamol with warfarin?",
     })
 
@@ -212,7 +213,7 @@ async def test_unknown_name_checked_with_rxnorm(fake_mcp):
         "interaction_found": False, "source": "Local demonstration dataset",
     })
 
-    await backend.drug_safety_agent({
+    await specialists.drug_safety_agent({
         "normalized_input": "Can I take metoprolol with warfarin?",
     })
 
@@ -230,7 +231,7 @@ async def test_unknown_name_checked_with_rxnorm(fake_mcp):
 async def test_unvalidated_name_asks_to_clarify(fake_mcp, rxnorm_reply):
     fake_mcp.responses["get_rxnorm_drug_details"] = rxnorm_reply
 
-    result = await backend.drug_safety_agent({
+    result = await specialists.drug_safety_agent({
         "normalized_input": "Can I take blorbex with warfarin?",
     })
 

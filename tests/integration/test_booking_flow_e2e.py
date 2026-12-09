@@ -21,7 +21,7 @@ import psycopg
 import pytest
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
-import backend
+from clinical import core, appointments, graph as graph_module
 from mcp_servers import hospital_db
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -37,7 +37,7 @@ def next_monday() -> date:
 @pytest.fixture
 async def real_hospital_db(empty_database, seed_database, clean_checkpoints,
                            monkeypatch):
-    """Seeded test DB + backend.call_mcp_tool routed to the real server."""
+    """Seeded test DB + core.call_mcp_tool routed to the real server."""
 
     seed_database(empty_database)
 
@@ -60,9 +60,9 @@ async def real_hospital_db(empty_database, seed_database, clean_checkpoints,
     async def call_mcp_tool(server_name, tool_name, arguments):
         assert server_name == "hospital_db", server_name
         calls.append(tool_name)
-        return backend.stringify_result(await tools[tool_name].ainvoke(arguments))
+        return core.stringify_result(await tools[tool_name].ainvoke(arguments))
 
-    monkeypatch.setattr(backend, "call_mcp_tool", call_mcp_tool)
+    monkeypatch.setattr(core, "call_mcp_tool", call_mcp_tool)
     return empty_database, calls
 
 
@@ -111,10 +111,10 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
         )
 
     async with postgres_graph(database_url) as graph:
-        backend.set_clinical_graph(graph)
+        graph_module.set_clinical_graph(graph)
 
         async def ask(text, thread_id, confirm=None, action_id=None):
-            return await backend.run_clinical_agent(
+            return await graph_module.run_clinical_agent(
                 text, thread_id, confirm=confirm, action_id=action_id
             )
 
@@ -216,10 +216,10 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
         assert appointment_count(database_url) == 2
 
         # 9. Expired: expired message, nothing changed.
-        clock = {"now": backend.current_time()}
-        monkeypatch.setattr(backend, "current_time", lambda: clock["now"])
+        clock = {"now": appointments.current_time()}
+        monkeypatch.setattr(appointments, "current_time", lambda: clock["now"])
         staged = await ask(book_request(times[3]), thread_a)
-        clock["now"] += backend.pending_action_ttl_seconds() + 1
+        clock["now"] += appointments.pending_action_ttl_seconds() + 1
         expired = await ask(
             "I confirm", thread_a, confirm=True,
             action_id=staged["pending_confirmation"]["action_id"],

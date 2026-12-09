@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 import pytest
 
-import backend
+from clinical import core, appointments, graph
 
 
 def next_weekday(weekday: int) -> date:
@@ -64,7 +64,7 @@ def services(fake_mcp):
 
 
 async def ask(text, thread_id, confirm=None, action_id=None):
-    return await backend.run_clinical_agent(
+    return await graph.run_clinical_agent(
         user_input=text,
         thread_id=thread_id,
         confirm=confirm,
@@ -84,14 +84,14 @@ async def test_p1b_1_missing_thread_id_fails_closed(services, monkeypatch):
         "summary": "x",
         "thread_id": None,
         "action_id": "a1",
-        "created_at": backend.current_time(),
+        "created_at": appointments.current_time(),
     }
     monkeypatch.setattr(
-        backend, "interrupt",
+        appointments, "interrupt",
         lambda payload: {"confirmed": True, "action_id": "a1"},
     )
 
-    result = await backend.appointment_action(
+    result = await appointments.appointment_action(
         {"pending_action": pending}, {"configurable": {}}
     )
 
@@ -101,7 +101,7 @@ async def test_p1b_1_missing_thread_id_fails_closed(services, monkeypatch):
 
 
 def test_p1b_1_cannot_stage_without_thread_id():
-    result = backend.awaiting_confirmation_result(
+    result = appointments.awaiting_confirmation_result(
         {}, "cancel", {"appointment_id": 4}, "Cancel appointment 4"
     )
 
@@ -178,14 +178,14 @@ async def test_p1b_2_button_with_matching_action_id_confirms(services):
 async def test_p1b_3_concurrent_confirms_write_once(services, monkeypatch):
     await ask(BOOK_REQUEST, "thread_p1b3_01")
 
-    original = backend.call_mcp_tool
+    original = core.call_mcp_tool
 
     async def slow_call(server, tool, args):
         if tool == "book_appointment":
             await asyncio.sleep(0.05)
         return await original(server, tool, args)
 
-    monkeypatch.setattr(backend, "call_mcp_tool", slow_call)
+    monkeypatch.setattr(core, "call_mcp_tool", slow_call)
 
     results = await asyncio.gather(
         ask("I confirm", "thread_p1b3_01"),
@@ -201,7 +201,7 @@ async def test_p1b_3_thread_locks_are_cleaned_up(services):
     await ask(BOOK_REQUEST, "thread_p1b3_02")
     await ask("yes", "thread_p1b3_02")
 
-    assert "thread_p1b3_02" not in backend._thread_locks
+    assert "thread_p1b3_02" not in graph._thread_locks
 
 
 def test_p1b_4_api_pending_confirmation_keys(services, monkeypatch):
@@ -229,7 +229,7 @@ def test_p1b_4_api_pending_confirmation_keys(services, monkeypatch):
 async def test_p1b_4_interrupt_payload_has_no_params(services):
     await ask(BOOK_REQUEST, "thread_p1b4_02")
 
-    snapshot = await backend.get_clinical_graph().aget_state(
+    snapshot = await graph.get_clinical_graph().aget_state(
         {"configurable": {"thread_id": "thread_p1b4_02"}}
     )
 
@@ -301,7 +301,7 @@ async def test_p1b_8_slots_by_doctor_name(services):
     services.responses["search_doctors"] = json.dumps([MEERA])
     services.responses["find_available_slots"] = slots(doctor_id=2)
 
-    result = await backend.hospital_agent({
+    result = await appointments.hospital_agent({
         "normalized_input": f"Available slots for Dr. Meera Patel on {DAY}",
     })
 
@@ -314,7 +314,7 @@ async def test_p1b_8_slots_ambiguous_name_asks_which(services):
     other = dict(MEERA, doctor_id=5, doctor_name="Dr. Meera Shah")
     services.responses["search_doctors"] = json.dumps([MEERA, other])
 
-    result = await backend.hospital_agent({
+    result = await appointments.hospital_agent({
         "normalized_input": f"Available slots for Dr. Meera on {DAY}",
     })
 
@@ -325,7 +325,7 @@ async def test_p1b_8_slots_ambiguous_name_asks_which(services):
 async def test_p1b_8_find_doctor_by_name_uses_filter(services):
     services.responses["search_doctors"] = json.dumps([MEERA])
 
-    await backend.hospital_agent({"normalized_input": "Find Dr. Meera Patel"})
+    await appointments.hospital_agent({"normalized_input": "Find Dr. Meera Patel"})
 
     search = [c for c in services.calls if c[1] == "search_doctors"]
     assert search and search[0][2]["doctor_name"] == "Meera Patel"
@@ -397,7 +397,7 @@ REPLY_CASES = [
 
 @pytest.mark.parametrize("reply, expected", REPLY_CASES)
 def test_p1b_9_reply_classifier(reply, expected):
-    assert backend.classify_confirmation_reply(reply) == expected
+    assert appointments.classify_confirmation_reply(reply) == expected
 
 
 @pytest.mark.parametrize("reply", [r for r, e in REPLY_CASES if e == "decline"])
@@ -411,16 +411,16 @@ async def test_p1b_9_declines_never_write(services, reply):
 
 async def test_p1b_10_success_does_not_wipe_errors(services, monkeypatch):
     monkeypatch.setattr(
-        backend, "interrupt",
+        appointments, "interrupt",
         lambda payload: {"confirmed": True, "action_id": "a1"},
     )
     pending = {
         "action": "book", "params": {"doctor_id": 1}, "summary": "x",
         "thread_id": "t1", "action_id": "a1",
-        "created_at": backend.current_time(),
+        "created_at": appointments.current_time(),
     }
 
-    result = await backend.appointment_action(
+    result = await appointments.appointment_action(
         {"pending_action": pending, "specialist_errors": ["drug: failed"]},
         {"configurable": {"thread_id": "t1"}},
     )
@@ -432,16 +432,16 @@ async def test_p1b_10_success_does_not_wipe_errors(services, monkeypatch):
 async def test_p1b_10_failure_appends_to_errors(services, monkeypatch):
     services.responses["book_appointment"] = json.dumps({"error": "taken"})
     monkeypatch.setattr(
-        backend, "interrupt",
+        appointments, "interrupt",
         lambda payload: {"confirmed": True, "action_id": "a1"},
     )
     pending = {
         "action": "book", "params": {"doctor_id": 1}, "summary": "x",
         "thread_id": "t1", "action_id": "a1",
-        "created_at": backend.current_time(),
+        "created_at": appointments.current_time(),
     }
 
-    result = await backend.appointment_action(
+    result = await appointments.appointment_action(
         {"pending_action": pending, "specialist_errors": ["drug: failed"]},
         {"configurable": {"thread_id": "t1"}},
     )
@@ -463,7 +463,7 @@ def test_p1b_10_server_generates_thread_id(monkeypatch):
         seen["thread_id"] = thread_id
         return {"thread_id": thread_id, "answer": "ok"}
 
-    monkeypatch.setattr(app_module.backend, "run_clinical_agent", fake_run)
+    monkeypatch.setattr(app_module.graph, "run_clinical_agent", fake_run)
 
     with TestClient(app_module.app) as client:
         client.post("/api/clinical", json={"message": "hello"})

@@ -1,7 +1,7 @@
 
 langgraph==1.2.2
 langchain-groq==1.1.3
-# Imported directly by backend.py (retry classification, structured
+# Imported directly by clinical/ (retry classification, structured
 # output schemas); versions as installed with langchain-groq 1.1.3.
 groq==0.37.1
 pydantic==2.14.4

@@ -8,7 +8,7 @@ import groq
 import httpx
 import pytest
 
-import backend
+from clinical import core, answer as answer_module, specialists, graph
 
 REQUEST = httpx.Request("POST", "https://api.groq.com/openai/v1/chat")
 
@@ -46,7 +46,7 @@ def sleeps(monkeypatch):
     async def fake_sleep(seconds):
         recorded.append(seconds)
 
-    monkeypatch.setattr(backend, "_backoff_sleep", fake_sleep)
+    monkeypatch.setattr(core, "_backoff_sleep", fake_sleep)
     return recorded
 
 
@@ -58,7 +58,7 @@ def sleeps(monkeypatch):
 async def test_transient_errors_are_retried(sleeps, error):
     llm = ScriptedLLM(error, "ok")
 
-    assert await backend.invoke_llm(llm, "p", timeout=1, purpose="t") == "ok"
+    assert await core.invoke_llm(llm, "p", timeout=1, purpose="t") == "ok"
     assert llm.calls == 2
     assert len(sleeps) == 1
 
@@ -71,8 +71,8 @@ async def test_transient_errors_are_retried(sleeps, error):
 async def test_non_transient_errors_are_not_retried(sleeps, error):
     llm = ScriptedLLM(error)
 
-    with pytest.raises(backend.LLMUnavailable):
-        await backend.invoke_llm(llm, "p", timeout=1, purpose="t")
+    with pytest.raises(core.LLMUnavailable):
+        await core.invoke_llm(llm, "p", timeout=1, purpose="t")
 
     assert llm.calls == 1
     assert sleeps == []
@@ -81,8 +81,8 @@ async def test_non_transient_errors_are_not_retried(sleeps, error):
 async def test_timeout_retried_twice_then_unavailable(sleeps):
     llm = ScriptedLLM("late", delay=1)
 
-    with pytest.raises(backend.LLMUnavailable) as info:
-        await backend.invoke_llm(llm, "p", timeout=0.01, purpose="t")
+    with pytest.raises(core.LLMUnavailable) as info:
+        await core.invoke_llm(llm, "p", timeout=0.01, purpose="t")
 
     assert llm.calls == 3  # 1 + 2 retries
     assert info.value.kind == "timeout"
@@ -96,50 +96,50 @@ async def test_backoff_is_jittered(monkeypatch, sleeps):
         bounds.append((low, high))
         return high / 2
 
-    monkeypatch.setattr(backend.random, "uniform", fake_uniform)
+    monkeypatch.setattr(core.random, "uniform", fake_uniform)
     llm = ScriptedLLM(status_error(groq.RateLimitError, 429))
 
-    with pytest.raises(backend.LLMUnavailable):
-        await backend.invoke_llm(llm, "p", timeout=1, purpose="t")
+    with pytest.raises(core.LLMUnavailable):
+        await core.invoke_llm(llm, "p", timeout=1, purpose="t")
 
-    base = backend.LLM_BACKOFF_BASE_SECONDS
+    base = core.LLM_BACKOFF_BASE_SECONDS
     assert bounds == [(0, base), (0, base * 2)]
     assert sleeps == [base / 2, base]
 
 
 async def test_deadline_caps_timeout(sleeps):
     llm = ScriptedLLM("late", delay=5)
-    token = backend._deadline_var.set(time.monotonic() + 0.05)
+    token = core._deadline_var.set(time.monotonic() + 0.05)
 
     try:
         started = time.monotonic()
-        with pytest.raises(backend.LLMUnavailable):
-            await backend.invoke_llm(llm, "p", timeout=8, purpose="t")
+        with pytest.raises(core.LLMUnavailable):
+            await core.invoke_llm(llm, "p", timeout=8, purpose="t")
         assert time.monotonic() - started < 1
     finally:
-        backend._deadline_var.reset(token)
+        core._deadline_var.reset(token)
 
 
 async def test_expired_deadline_makes_no_call(sleeps):
     llm = ScriptedLLM("ok")
-    token = backend._deadline_var.set(time.monotonic() - 1)
+    token = core._deadline_var.set(time.monotonic() - 1)
 
     try:
-        with pytest.raises(backend.LLMUnavailable) as info:
-            await backend.invoke_llm(llm, "p", timeout=8, purpose="t")
+        with pytest.raises(core.LLMUnavailable) as info:
+            await core.invoke_llm(llm, "p", timeout=8, purpose="t")
     finally:
-        backend._deadline_var.reset(token)
+        core._deadline_var.reset(token)
 
     assert llm.calls == 0
     assert info.value.kind == "deadline"
 
 
 def test_timeouts_from_config(monkeypatch):
-    assert backend.llm_timeout("triage") == 8
-    assert backend.llm_timeout("router") == 8
-    assert backend.llm_timeout("final") == 20
+    assert core.llm_timeout("triage") == 8
+    assert core.llm_timeout("router") == 8
+    assert core.llm_timeout("final") == 20
     monkeypatch.setenv("TRIAGE_LLM_TIMEOUT_SECONDS", "3")
-    assert backend.llm_timeout("triage") == 3
+    assert core.llm_timeout("triage") == 3
 
 
 @pytest.fixture
@@ -166,22 +166,22 @@ async def test_degraded_answer_shows_truncated_sources(fake_mcp,
         "summary": long_summary,
     }]})
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "What are the symptoms of diabetes?", "thread_degraded_01"
     )
 
     answer = result["answer"]
-    assert answer.startswith(backend.DEGRADED_MESSAGE)
+    assert answer.startswith(answer_module.DEGRADED_MESSAGE)
     assert "Diabetes overview." in answer
     assert "[truncated]" in answer
-    assert len(answer) < backend.DEGRADED_TOTAL_CHARS + 1000
+    assert len(answer) < answer_module.DEGRADED_TOTAL_CHARS + 1000
     assert result["workflow_status"] == "response_degraded"
     assert_no_leak(result)
 
 
 async def test_degraded_keeps_verbatim_pending_summary(booking_fixtures,
                                                       failing_final_llm):
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         booking_fixtures["request"] + " Also, what are the symptoms of diabetes?",
         "thread_degraded_02",
     )
@@ -189,7 +189,7 @@ async def test_degraded_keeps_verbatim_pending_summary(booking_fixtures,
     summary = result["pending_confirmation"]["summary"]
     assert result["awaiting_confirmation"] is True
     answer = result["answer"]
-    assert answer.startswith(backend.DEGRADED_MESSAGE)
+    assert answer.startswith(answer_module.DEGRADED_MESSAGE)
     # The confirmation block is appended whole, after the sources.
     confirmation = answer.split("\n\n---\n\n")[-1]
     for line in summary.splitlines():
@@ -200,13 +200,13 @@ async def test_degraded_keeps_verbatim_pending_summary(booking_fixtures,
 
 async def test_booking_only_reply_never_degraded(booking_fixtures,
                                                 failing_final_llm):
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         booking_fixtures["request"], "thread_degraded_03"
     )
 
     for line in result["pending_confirmation"]["summary"].splitlines():
         assert line in result["answer"]
-    assert backend.DEGRADED_MESSAGE not in result["answer"]
+    assert answer_module.DEGRADED_MESSAGE not in result["answer"]
     assert result["answer"].startswith("Please confirm the following request")
 
 
@@ -238,11 +238,11 @@ async def test_request_deadline(monkeypatch, fake_mcp):
         await asyncio.sleep(5)
         return {}
 
-    monkeypatch.setitem(backend.SPECIALIST_FUNCTIONS,
+    monkeypatch.setitem(specialists.SPECIALIST_FUNCTIONS,
                         "health_information_agent", slow_health_agent)
 
     started = time.monotonic()
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "What are the symptoms of diabetes?", "thread_deadline_01"
     )
 
@@ -261,19 +261,19 @@ def test_degraded_disclaimers_outside_truncation():
         "drug_safety_result": "d" * 50_000,
     }
 
-    answer = backend.degraded_final_answer(state, specialist_data, "")[
+    answer = answer_module.degraded_final_answer(state, specialist_data, "")[
         "final_answer"
     ]
 
-    notes = answer.split(backend.DEGRADED_SAFETY_HEADING, 1)[1]
+    notes = answer.split(answer_module.DEGRADED_SAFETY_HEADING, 1)[1]
     for key in specialist_data:
-        assert backend.SOURCE_DISCLAIMERS[key] in notes
+        assert answer_module.SOURCE_DISCLAIMERS[key] in notes
     assert "[truncated]" not in notes
-    assert "NOT mean" in backend.SOURCE_DISCLAIMERS["drug_safety_result"]
+    assert "NOT mean" in answer_module.SOURCE_DISCLAIMERS["drug_safety_result"]
 
 
 def test_degraded_drug_check_comes_first():
-    answer = backend.degraded_final_answer(
+    answer = answer_module.degraded_final_answer(
         {"request_id": "r1"},
         {"health_information_result": "h" * 50_000,
          "drug_safety_result": "DRUG INTERACTION ASSESSMENT"},
@@ -285,11 +285,11 @@ def test_degraded_drug_check_comes_first():
 
 
 def test_degraded_no_disclaimer_for_absent_sources():
-    answer = backend.degraded_final_answer(
+    answer = answer_module.degraded_final_answer(
         {"request_id": "r1"}, {"hospital_results": "City Care"}, ""
     )["final_answer"]
 
-    assert backend.SOURCE_DISCLAIMERS["drug_safety_result"] not in answer
+    assert answer_module.SOURCE_DISCLAIMERS["drug_safety_result"] not in answer
 
 
 import os  # noqa: E402
@@ -307,7 +307,7 @@ def test_import_backend_needs_no_key_and_no_env_file():
     code = (
         # Act as if there were no .env file.
         "import dotenv; dotenv.load_dotenv = lambda *a, **k: False\n"
-        "import os, backend, mcp_client\n"
+        "import os, clinical.graph, mcp_client\n"
         "assert 'GROQ_API_KEY' not in os.environ\n"
         "assert mcp_client._llm is None\n"
         "print('ok')\n"
@@ -341,16 +341,16 @@ async def test_missing_key_degrades_instead_of_failing(monkeypatch, fake_mcp):
         raise EnvironmentError("Missing required environment variable: "
                                "GROQ_API_KEY.")
 
-    monkeypatch.setattr(backend, "get_llm", no_key)
+    monkeypatch.setattr(core, "get_llm", no_key)
     fake_mcp.responses["search_health_topics"] = json.dumps({"results": [{
         "title": "Diabetes", "url": "https://medlineplus.gov/diabetes.html",
         "summary": "Diabetes overview.",
     }]})
 
-    result = await backend.run_clinical_agent(
+    result = await graph.run_clinical_agent(
         "What are the symptoms of diabetes?", "thread_nokey_01"
     )
 
     assert result["workflow_status"] == "response_degraded"
-    assert result["answer"].startswith(backend.DEGRADED_MESSAGE)
+    assert result["answer"].startswith(answer_module.DEGRADED_MESSAGE)
     assert "GROQ_API_KEY" not in json.dumps(result)

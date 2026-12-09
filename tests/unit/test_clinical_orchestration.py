@@ -1,6 +1,6 @@
 import asyncio
 
-import backend
+from clinical import router, specialists
 
 
 async def test_single_agent_routing():
@@ -9,7 +9,7 @@ async def test_single_agent_routing():
         "normalized_input": "What are the symptoms of diabetes?"
     }
 
-    result = await backend.supervisor_agent(state)
+    result = await router.supervisor_agent(state)
 
     assert result["selected_agents"] == [
         "health_information_agent"
@@ -28,7 +28,7 @@ async def test_hospital_and_health_routing():
         )
     }
 
-    result = await backend.supervisor_agent(state)
+    result = await router.supervisor_agent(state)
 
     selected = result["selected_agents"]
 
@@ -50,7 +50,7 @@ async def test_medication_and_drug_safety_routing():
         )
     }
 
-    result = await backend.supervisor_agent(state)
+    result = await router.supervisor_agent(state)
 
     selected = result["selected_agents"]
 
@@ -71,7 +71,7 @@ async def test_icd_and_health_routing():
         )
     }
 
-    result = await backend.supervisor_agent(state)
+    result = await router.supervisor_agent(state)
 
     selected = result["selected_agents"]
 
@@ -88,7 +88,7 @@ async def test_default_routing():
         "normalized_input": "Hello"
     }
 
-    result = await backend.supervisor_agent(state)
+    result = await router.supervisor_agent(state)
 
     assert result["selected_agents"] == [
         "health_information_agent"
@@ -99,7 +99,7 @@ async def test_default_routing():
 
 async def test_parallel_orchestration():
 
-    original_functions = backend.SPECIALIST_FUNCTIONS.copy()
+    original_functions = specialists.SPECIALIST_FUNCTIONS.copy()
 
     async def fake_hospital_agent(state):
         await asyncio.sleep(0.01)
@@ -116,9 +116,9 @@ async def test_parallel_orchestration():
         }
 
     try:
-        backend.SPECIALIST_FUNCTIONS.clear()
+        specialists.SPECIALIST_FUNCTIONS.clear()
 
-        backend.SPECIALIST_FUNCTIONS.update({
+        specialists.SPECIALIST_FUNCTIONS.update({
             "hospital_agent": fake_hospital_agent,
             "health_information_agent": fake_health_agent,
         })
@@ -131,7 +131,7 @@ async def test_parallel_orchestration():
             ],
         }
 
-        result = await backend.specialist_orchestrator(state)
+        result = await specialists.specialist_orchestrator(state)
 
         assert result["hospital_results"] == (
             "Mock hospital results"
@@ -150,16 +150,16 @@ async def test_parallel_orchestration():
         print("PASS: Multiple specialists executed and results merged")
 
     finally:
-        backend.SPECIALIST_FUNCTIONS.clear()
+        specialists.SPECIALIST_FUNCTIONS.clear()
 
-        backend.SPECIALIST_FUNCTIONS.update(
+        specialists.SPECIALIST_FUNCTIONS.update(
             original_functions
         )
 
 
 async def test_specialist_failure_isolation():
 
-    original_functions = backend.SPECIALIST_FUNCTIONS.copy()
+    original_functions = specialists.SPECIALIST_FUNCTIONS.copy()
 
     async def failing_hospital_agent(state):
         raise RuntimeError("Simulated hospital service failure")
@@ -170,9 +170,9 @@ async def test_specialist_failure_isolation():
         }
 
     try:
-        backend.SPECIALIST_FUNCTIONS.clear()
+        specialists.SPECIALIST_FUNCTIONS.clear()
 
-        backend.SPECIALIST_FUNCTIONS.update({
+        specialists.SPECIALIST_FUNCTIONS.update({
             "hospital_agent": failing_hospital_agent,
             "health_information_agent": working_health_agent,
         })
@@ -185,7 +185,7 @@ async def test_specialist_failure_isolation():
             ],
         }
 
-        result = await backend.specialist_orchestrator(state)
+        result = await specialists.specialist_orchestrator(state)
 
         assert result["health_information_result"] == (
             "Mock health result"
@@ -200,9 +200,9 @@ async def test_specialist_failure_isolation():
         print("PASS: One specialist failure does not stop another")
 
     finally:
-        backend.SPECIALIST_FUNCTIONS.clear()
+        specialists.SPECIALIST_FUNCTIONS.clear()
 
-        backend.SPECIALIST_FUNCTIONS.update(
+        specialists.SPECIALIST_FUNCTIONS.update(
             original_functions
         )
 

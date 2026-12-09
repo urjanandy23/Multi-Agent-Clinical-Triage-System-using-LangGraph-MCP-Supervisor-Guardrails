@@ -5,7 +5,7 @@ import logging
 
 import pytest
 
-import backend
+from clinical import graph
 import safe_logging
 
 PATIENT = "Test Patient"
@@ -50,7 +50,7 @@ async def test_request_logs_have_no_patient_data(captured, fake_mcp):
 
     fake_mcp.responses["search_health_topics"] = broken
 
-    await backend.run_clinical_agent(
+    await graph.run_clinical_agent(
         f"My name is {PATIENT}, phone {CONTACT}. I have {HEALTH}. "
         "What are the symptoms of angina?",
         "thread_log_check_1",
