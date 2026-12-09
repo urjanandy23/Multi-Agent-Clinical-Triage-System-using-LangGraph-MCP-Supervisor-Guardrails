@@ -209,6 +209,7 @@ def test_csp_header_on_page_and_api(monkeypatch):
         assert directives["object-src"] == ["'none'"]
         assert directives["frame-ancestors"] == ["'none'"]
         assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["strict-transport-security"] == "max-age=31536000"
 
 
 def _page():
