@@ -81,7 +81,7 @@ sequenceDiagram
 ```
 
 - Each staged action gets a random action ID and expires after `PENDING_ACTION_TTL_SECONDS`.
-- The confirmation is accepted only in the same conversation (`thread_id`) and for the same action ID.
+- A typed "yes" confirms the action pending in that conversation (`thread_id`); the Confirm button also sends the action ID.
 
 ## Data sources
 
@@ -185,7 +185,7 @@ Both sets guided fixes, so these figures are a regression check, not an accuracy
 - Self-harm messages get a fixed reply with 112 and the Tele-MANAS helpline.
 - Retrieved text is cleaned and wrapped in `<retrieved_source>` blocks marked as untrusted.
 - The output guardrail removes doses, temperatures, links and medicine names that are not in the sources.
-- Logs contain no names, contacts or health text; error responses contain no exception text and return a request ID.
+- Logs contain no names, contacts or health text; error responses contain no exception text, and server errors return a request ID.
 - Personal data in a request (such as a name and contact) is sent to the Groq model provider and stored in the database and the checkpoints, with no automatic deletion.
 
 ## Scope and limitations
