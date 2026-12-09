@@ -489,6 +489,7 @@ def test_p1b_10_rejects_bad_thread_id(monkeypatch, bad_id):
         )
 
     assert response.status_code == 422
+    assert response.json() == {"success": False, "error": "Invalid request."}
 
 
 async def test_p1b_10_llm_failure_hides_provider_error(fake_mcp, fake_llm,
