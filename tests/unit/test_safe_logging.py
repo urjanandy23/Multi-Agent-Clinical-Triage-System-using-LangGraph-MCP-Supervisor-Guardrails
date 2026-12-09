@@ -8,7 +8,7 @@ import pytest
 import backend
 import safe_logging
 
-PATIENT = "Asha Verma"
+PATIENT = "Test Patient"
 CONTACT = "98765 43210"
 HEALTH = "a mild headache since Tuesday"  # not an emergency phrase
 

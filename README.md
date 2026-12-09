@@ -86,7 +86,7 @@ flowchart TD
 | `rxnorm_mcp_server.py` | `get_rxnorm_drug_details` |
 | `medlineplus_mcp_server.py` | `search_health_topics`, `get_medlineplus_drug_information`, `get_medlineplus_drug_details` |
 | `openfda_mcp_server.py` | `search_fda_drug_labels` |
-| `who_icd_mcp_server.py` | `search_icd11`, `get_icd11_entity` |
+| `who_icd_mcp_server.py` | `search_icd11`, `get_icd11_code_info`, `get_icd11_entity` |
 
 ### Appointments
 
@@ -97,7 +97,7 @@ flowchart TD
   - a contact phone number or email (`Contact: ...`).
 
   The slot is checked before confirmation. The confirmation shows the contact masked. A booking returns a random 10-character **booking reference**; the integer row ID is never shown.
-- **Cancelling** needs the booking reference **and** the contact given at booking: "Cancel booking `<reference>`, contact `<phone or email>`". A guessed appointment number is not accepted. Every mismatch gets the same reply.
+- **Cancelling** needs the booking reference **and** the contact given at booking: "Cancel booking `<reference>`, contact `<phone or email>`". Every wrong reference and contact pair gets the same reply. A booking number that is not a reference is refused with a different message.
 - **Replies** contain only the booking reference, the doctor, the date/time and the status.
 - **Database protection.** A doctor-row lock (`FOR UPDATE`) and a partial unique index (`doctor_id, appointment_at WHERE status = 'booked'`) prevent double booking.
 
@@ -113,14 +113,14 @@ flowchart TD
 
 This was captured on 2026-12-07 in the real web page, with the app running against the disposable test database (`hospital_db_test`). The texts are copied from the page; the urgency line shown above each reply is left out.
 
-> **User:** Book an appointment with Dr. Meera Patel on 2026-12-14 at 10:00. Patient name: Browser Test, contact: +91 98765 43210
+> **User:** Book an appointment with Dr. Meera Patel on 2026-12-14 at 10:00. Patient name: Browser Test, contact: +91 00000 00001
 >
 > **Assistant:** Please confirm the following request:
 > - Book an appointment with Dr. Meera Patel (City Care Hospital)
 > - Date: 2026-12-14
 > - Time: 10:00
 > - Patient: Browser Test
-> - Contact: \*\*\*\*\*\*\*\*\*3210
+> - Contact: \*\*\*\*\*\*\*\*\*0001
 >
 > Reply 'yes' or 'I confirm' (or use the Confirm button) to proceed. Any other reply cancels this request.
 >
@@ -132,11 +132,11 @@ This was captured on 2026-12-07 in the real web page, with the app running again
 > - Date and time: 2026-12-14T10:00:00+05:30
 > - Status: booked
 >
-> **User:** Cancel booking CCWMWCNG2F, contact 9123456789
+> **User:** Cancel booking CCWMWCNG2F, contact +91 00000 00002
 >
 > **Assistant:** No active appointment matches that booking reference and contact. Please check both.
 >
-> **User:** Cancel booking CCWMWCNG2F, contact +91 98765 43210
+> **User:** Cancel booking CCWMWCNG2F, contact +91 00000 00001
 >
 > **Assistant:** Please confirm the following request:
 > - Cancel booking CCWMWCNG2F with Dr. Meera Patel at City Care Hospital on 2026-12-14 10:00?
@@ -261,9 +261,8 @@ pg_restore -h localhost -U postgres --clean --if-exists -d hospital_db hospital_
 - **The Docker image runs as root** and has no `HEALTHCHECK`.
 - **No backups.** Nothing backs up the database automatically; see the `pg_dump` / `pg_restore` commands under Development.
 - **The 16 KB body limit uses `Content-Length`.** A chunked request without that header is not limited before it is read.
-- **The model can still add unsourced advice and ignore the citation rule.** In a live check (18 questions) the answers added advice not in the sources: "if symptoms persist beyond a couple of days" for a headache and mild fever, and a list of warning signs (rash, difficulty breathing, chest pain, stiff neck) for a three-day fever that the fever article does not give. Some answers still cite with 【】 or by field name instead of a link. The output guardrail checks numbers, doses, temperatures, links and known medicine names, not free-text advice.
+- **The model can still add unsourced advice and ignore the citation rule.** In a live check (18 questions) the answers added advice not in the sources: "if symptoms persist beyond a couple of days" for a headache and mild fever, and a list of warning signs (rash, difficulty breathing, chest pain, stiff neck) for a three-day fever that the fever article does not give. In a later check, for "I have had a headache and a mild fever since yesterday. What should I take?" it presented an over-the-counter medicine as advice "for a mild fever" when the source says only "if the fever is very high", and it added "rest" and "follow the dosing instructions on the package", which are not in the retrieved text. Some answers still cite with 【】 or by field name instead of a link. The output guardrail checks numbers, doses, temperatures, links and known medicine names, not free-text advice.
 - **Answers vary between identical runs.** The Groq model runs at `temperature=0`, yet the same question asked twice gave different wording, different advice and different citation formats.
-- **Health search also keeps unrelated articles.** An article whose summary mentions a query word is kept, so "headache and mild fever" retrieves West Nile Virus, Ebola and Lyme Disease alongside Fever and Headache.
 - **The WHO ICD-11 release is pinned to `2025-01`** (`WHO_ICD_RELEASE`); the live API also offers `2026-01`. `2025` alone returns 404.
 - **Health search drops condition pages whose title lacks the user's words.** Only articles whose title shares a word with the query (or that MedlinePlus highlights as a match) are kept, so for "mild headache and a runny nose" the Common Cold page is dropped and the runny nose goes unanswered.
 - **Injection detection is pattern-based.** It blocks known phrasings (ignore previous instructions, developer mode, DAN, "pretend you have no rules" and similar); a reworded attack can get past it and reach the LLM as user data.
