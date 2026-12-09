@@ -16,10 +16,6 @@ from safe_logging import configure_logging
 logger = logging.getLogger("hospital_db_mcp")
 
 
-# =========================================================
-# Environment and configuration
-# =========================================================
-
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
@@ -52,10 +48,6 @@ def get_timezone(timezone_name):
     except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
         raise ValueError("Unknown timezone.") from exc
 
-
-# =========================================================
-# Tool 1: Search hospitals
-# =========================================================
 
 @mcp.tool()
 def search_hospitals(
@@ -102,10 +94,6 @@ def search_hospitals(
         for row in rows
     ])
 
-
-# =========================================================
-# Tool 2: Search doctors
-# =========================================================
 
 @mcp.tool()
 def search_doctors(
@@ -168,10 +156,6 @@ def search_doctors(
         for row in rows
     ])
 
-
-# =========================================================
-# Tool 3: Find available appointment slots
-# =========================================================
 
 @mcp.tool()
 def find_available_slots(
@@ -293,10 +277,6 @@ def find_available_slots(
         "slot_count": len(available),
     })
 
-
-# =========================================================
-# Tool 4: Book an appointment
-# =========================================================
 
 @mcp.tool()
 def book_appointment(
@@ -492,10 +472,6 @@ def book_appointment(
     })
 
 
-# =========================================================
-# Tool 5: Cancel an appointment
-# =========================================================
-
 NO_MATCHING_APPOINTMENT = (
     "No active appointment matches that booking reference and contact."
 )
@@ -565,10 +541,6 @@ def cancel_appointment(
     })
 
 
-# =========================================================
-# Tool 6: Look up one appointment (read-only, no patient data)
-# =========================================================
-
 @mcp.tool()
 def get_appointment(
     booking_reference: str,
@@ -620,10 +592,6 @@ def get_appointment(
         "status": row[4],
     })
 
-
-# =========================================================
-# Start the MCP server
-# =========================================================
 
 if __name__ == "__main__":
     configure_logging()

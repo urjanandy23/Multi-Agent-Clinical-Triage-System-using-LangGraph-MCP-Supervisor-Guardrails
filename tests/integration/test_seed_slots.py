@@ -1,4 +1,4 @@
-"""P0-7: availability seeded twice produces duplicate and break-time slots."""
+"""Seeding availability twice must not produce duplicate or break-time slots."""
 
 import json
 from datetime import date, datetime, timedelta

@@ -31,6 +31,6 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Local backups, smoke-test output and assistant files
+# Local backups, reports and assistant files
 backups/
 reports/

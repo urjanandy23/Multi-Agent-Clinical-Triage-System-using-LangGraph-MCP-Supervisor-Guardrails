@@ -82,8 +82,8 @@ flowchart TD
 | Server | Tools |
 |---|---|
 | `hospital_db_mcp.py` | `search_hospitals`, `search_doctors`, `find_available_slots`, `book_appointment`, `cancel_appointment`, `get_appointment` |
-| `drug_safety_mcp.py` | `check_drug_interaction`, `list_known_interactions` |
-| `rxnorm_mcp_server.py` | `normalize_medication_name`, `get_rxnorm_drug_details` |
+| `drug_safety_mcp.py` | `check_drug_interaction` |
+| `rxnorm_mcp_server.py` | `get_rxnorm_drug_details` |
 | `medlineplus_mcp_server.py` | `search_health_topics`, `get_medlineplus_drug_information`, `get_medlineplus_drug_details` |
 | `openfda_mcp_server.py` | `search_fda_drug_labels` |
 | `who_icd_mcp_server.py` | `search_icd11`, `get_icd11_entity` |
@@ -233,9 +233,7 @@ ruff check .
 
 - **Unit tests.** A shared fixture (`tests/conftest.py`) replaces the LLM and every MCP call with fakes; an unexpected MCP call fails the test.
 - **Integration tests** (`tests/integration/`) run only when `TEST_DATABASE_URL` is set. They refuse any database whose name does not end in `_test`, and they drop and recreate the tables there. They start the real hospital MCP server against that database.
-- **`evals/run.py`** is an offline evaluation of 44 labelled English queries plus a separate held-out set of 16. It covers emergency vs informational, self-harm, injection, keyword-fallback routing and drug-pair parsing, including misspellings. It prints the metrics for each set and every failure (`python evals/run.py`). Both sets were used to guide fixes, so neither score is unbiased (see the docstring). Its results are reported in `CHANGELOG_HARDENING.md`, failures included.
-- **`scripts/smoke_llm.py`** calls the real Groq model (it costs tokens and needs `GROQ_API_KEY`). It is not part of pytest.
-- **`CHANGELOG_HARDENING.md`** records each hardening change, its tests and what was not verified.
+- **`evals/run.py`** is an offline evaluation of 44 labelled English queries plus a separate held-out set of 16. It covers emergency vs informational, self-harm, injection, keyword-fallback routing and drug-pair parsing, including misspellings. It prints the metrics for each set and every failure (`python evals/run.py`). Both sets were used to guide fixes, so neither score is unbiased (see the docstring).
 
 Back up and restore the database (custom format; give the password through `PGPASSWORD` or a `.pgpass` file, not on the command line):
 

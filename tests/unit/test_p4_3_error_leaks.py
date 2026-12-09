@@ -1,4 +1,4 @@
-"""P4-3 (pulled forward): no exception class names or messages in responses.
+"""No exception class names or messages in responses.
 
 Each test forces an exception whose class name and message are distinctive,
 then asserts neither appears anywhere in the response body, while the
@@ -153,10 +153,6 @@ def test_api_500_not_in_response(monkeypatch, caplog):
     assert body["request_id"] in caplog.text
 
 
-# ---------------------------------------------------------
-# P4-3 (rest): no exception text anywhere in client-facing code
-# ---------------------------------------------------------
-
 def test_no_exception_text_in_tracked_code():
     import re
     import subprocess
@@ -177,10 +173,6 @@ def test_no_exception_text_in_tracked_code():
     ]
     assert offenders == []
 
-
-# ---------------------------------------------------------
-# P4-1: XSS defences
-# ---------------------------------------------------------
 
 def _client(monkeypatch):
     from fastapi.testclient import TestClient

@@ -1,4 +1,4 @@
-"""Phase 1b: confirmation-flow review fixes (P1b-1 ... P1b-10)."""
+"""Confirmation-flow edge cases."""
 
 import asyncio
 import json
@@ -77,10 +77,6 @@ def writes(fake_mcp):
             if c[1] in ("book_appointment", "cancel_appointment")]
 
 
-# ---------------------------------------------------------
-# P1b-1: thread id check fails closed
-# ---------------------------------------------------------
-
 async def test_p1b_1_missing_thread_id_fails_closed(services, monkeypatch):
     pending = {
         "action": "book",
@@ -124,10 +120,6 @@ async def test_p1b_1_other_thread_cannot_confirm(services):
     assert writes(services) == []
 
 
-# ---------------------------------------------------------
-# P1b-2: confirmation bound to one action_id
-# ---------------------------------------------------------
-
 async def test_p1b_2_wrong_action_id_cancels(services):
     await ask(BOOK_REQUEST, "thread_p1b2_01")
 
@@ -151,7 +143,7 @@ async def test_p1b_2_old_action_id_cannot_confirm_replacement(services):
     old = await ask(BOOK_REQUEST, "thread_p1b2_03")
     old_id = old["pending_confirmation"]["action_id"]
 
-    # A second staged action replaces the first (P1b-9 replacement).
+    # A second staged action replaces the first.
     new = await ask(BOOK_REQUEST.replace("09:00", "09:30"), "thread_p1b2_03")
     new_id = new["pending_confirmation"]["action_id"]
     assert new_id != old_id
@@ -183,10 +175,6 @@ async def test_p1b_2_button_with_matching_action_id_confirms(services):
     assert result["workflow_status"] == "appointment_booking_completed"
 
 
-# ---------------------------------------------------------
-# P1b-3: no double execution
-# ---------------------------------------------------------
-
 async def test_p1b_3_concurrent_confirms_write_once(services, monkeypatch):
     await ask(BOOK_REQUEST, "thread_p1b3_01")
 
@@ -215,10 +203,6 @@ async def test_p1b_3_thread_locks_are_cleaned_up(services):
 
     assert "thread_p1b3_02" not in backend._thread_locks
 
-
-# ---------------------------------------------------------
-# P1b-4: no params / PII in the API while pending
-# ---------------------------------------------------------
 
 def test_p1b_4_api_pending_confirmation_keys(services, monkeypatch):
     from fastapi.testclient import TestClient
@@ -253,10 +237,6 @@ async def test_p1b_4_interrupt_payload_has_no_params(services):
     assert "params" not in payload
     assert set(payload) == {"action", "summary", "action_id", "expires_at"}
 
-
-# ---------------------------------------------------------
-# P1b-5: informative cancel confirmation
-# ---------------------------------------------------------
 
 async def test_p1b_5_unknown_appointment_is_not_staged(services):
     services.responses["get_appointment"] = json.dumps({
@@ -296,10 +276,6 @@ async def test_p1b_5_cancel_summary_is_informative(services):
     assert "Patient" not in result["answer"]
 
 
-# ---------------------------------------------------------
-# P1b-7: one write action per turn
-# ---------------------------------------------------------
-
 async def test_p1b_7_mixed_write_intents_stage_nothing(services):
     result = await ask(
         "Book Dr. Rao tomorrow and cancel appointment 4", "thread_p1b7_01"
@@ -312,10 +288,6 @@ async def test_p1b_7_mixed_write_intents_stage_nothing(services):
     )
     assert services.calls == []
 
-
-# ---------------------------------------------------------
-# P1b-8: slots and doctor search by name
-# ---------------------------------------------------------
 
 MEERA = {
     "doctor_id": 2,
@@ -358,10 +330,6 @@ async def test_p1b_8_find_doctor_by_name_uses_filter(services):
     search = [c for c in services.calls if c[1] == "search_doctors"]
     assert search and search[0][2]["doctor_name"] == "Meera Patel"
 
-
-# ---------------------------------------------------------
-# P1b-9: pending-action edge cases
-# ---------------------------------------------------------
 
 async def test_p1b_9_unrelated_message_cancels_and_is_answered(services,
                                                                fake_llm):
@@ -440,10 +408,6 @@ async def test_p1b_9_declines_never_write(services, reply):
 
     assert writes(services) == []
 
-
-# ---------------------------------------------------------
-# P1b-10: reducer, thread id, LLM error path
-# ---------------------------------------------------------
 
 async def test_p1b_10_success_does_not_wipe_errors(services, monkeypatch):
     monkeypatch.setattr(

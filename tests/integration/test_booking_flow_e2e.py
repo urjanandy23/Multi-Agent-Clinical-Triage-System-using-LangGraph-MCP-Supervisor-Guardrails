@@ -230,7 +230,7 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
 
 def test_cancel_tool_checks_reference_and_contact(empty_database,
                                                   seed_database, monkeypatch):
-    """P4-4, at the MCP tool: reference plus matching contact, no PII out."""
+    """At the MCP tool: reference plus matching contact, no PII out."""
 
     seed_database(empty_database)
     monkeypatch.setattr(hospital_db_mcp, "DATABASE_URL", empty_database)

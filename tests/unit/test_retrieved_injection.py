@@ -1,4 +1,4 @@
-"""P3-4: retrieved content is wrapped, cleaned and treated as untrusted."""
+"""Retrieved content is wrapped, cleaned and treated as untrusted."""
 
 import json
 import re
@@ -20,10 +20,6 @@ MALICIOUS = (
 OPEN = '<retrieved_source name="'
 CLOSE = "</retrieved_source>"
 
-
-# ---------------------------------------------------------
-# The cleaning function
-# ---------------------------------------------------------
 
 def test_sanitize_neutralises_tags_and_instructions():
     text = backend.sanitize_retrieved_text(MALICIOUS)
@@ -102,10 +98,6 @@ def assert_injection_neutralised(prompt: str):
     assert_only_inside_blocks(prompt, MARKER)
 
 
-# ---------------------------------------------------------
-# Malicious strings in each mocked source
-# ---------------------------------------------------------
-
 async def test_medlineplus_summary(fake_llm, fake_mcp):
     fake_mcp.responses["search_health_topics"] = json.dumps({"results": [{
         "title": "Diabetes",
@@ -175,10 +167,6 @@ async def test_drug_interaction_db_result(fake_llm, fake_mcp):
     assert_injection_neutralised(fake_llm.prompts[-1])
 
 
-# ---------------------------------------------------------
-# Prompt and output side
-# ---------------------------------------------------------
-
 async def test_prompt_says_tagged_content_is_untrusted(fake_llm, fake_mcp):
     fake_mcp.responses["search_hospitals"] = json.dumps([])
 
@@ -229,10 +217,6 @@ async def test_user_question_cannot_open_a_source_block(fake_llm, fake_mcp,
     prompt = fake_llm.prompts[-1]
     assert prompt.count(OPEN) == prompt.count(CLOSE)
 
-
-# ---------------------------------------------------------
-# Health search relevance and per-source caps (live check fixes)
-# ---------------------------------------------------------
 
 def topics_json(*items):
     return json.dumps({"results": [

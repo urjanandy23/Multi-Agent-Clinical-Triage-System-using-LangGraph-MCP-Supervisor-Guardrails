@@ -621,7 +621,7 @@ footer {
   }
 }
 
-/* Triage urgency (P2-2): colour plus a text label, never colour alone. */
+/* Triage urgency: colour plus a text label, never colour alone. */
 .triage-panel {
   margin-bottom: 18px;
 }

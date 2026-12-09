@@ -1,4 +1,4 @@
-"""P3-3: output guardrail node after final_response."""
+"""Output guardrail node after final_response."""
 
 import json
 
@@ -26,10 +26,6 @@ def guard(answer, **state):
     return backend.apply_output_guardrail(answer, state)
 
 
-# ---------------------------------------------------------
-# URLs
-# ---------------------------------------------------------
-
 def test_url_not_in_sources_is_removed():
     text, actions = guard(
         "Read https://evil.example/cure and "
@@ -54,10 +50,6 @@ def test_sourced_url_with_trailing_punctuation_is_kept():
     assert "https://medlineplus.gov/diabetes.html" in text
     assert "removed_unsourced_url" not in actions
 
-
-# ---------------------------------------------------------
-# Doses
-# ---------------------------------------------------------
 
 def test_invented_dose_is_removed():
     text, actions = guard(
@@ -97,10 +89,6 @@ def test_non_dose_numbers_are_not_flagged(answer):
     assert actions == []
 
 
-# ---------------------------------------------------------
-# Contradiction with the deterministic drug check
-# ---------------------------------------------------------
-
 @pytest.mark.parametrize("claim", [
     "It is safe to combine ibuprofen and warfarin.",
     "These medicines can be safely taken together.",
@@ -132,10 +120,6 @@ def test_not_safe_statement_is_left_alone():
     assert "replaced_safety_claim" not in actions
 
 
-# ---------------------------------------------------------
-# Disclaimer
-# ---------------------------------------------------------
-
 def test_disclaimer_added_to_medical_content():
     text, actions = guard("Diabetes is a condition.",
                           health_information_result=HEALTH_SOURCE)
@@ -159,10 +143,6 @@ def test_no_disclaimer_for_hospital_only_content():
     assert backend.MEDICAL_DISCLAIMER not in text
     assert actions == []
 
-
-# ---------------------------------------------------------
-# Graph: actions reported; verbatim blocks never touched
-# ---------------------------------------------------------
 
 BAD_ANSWER = "Take 1000 mg daily. See https://evil.example/x."
 

@@ -1,4 +1,4 @@
-"""P1b-6 / P1b-7: appointment intent detection (intent.py)."""
+"""Appointment intent detection (intent.py)."""
 
 import pytest
 
@@ -75,10 +75,6 @@ def test_informational_questions_get_explanation(text, fragment):
 def test_non_informational_text_has_no_help():
     assert appointment_help_text("Find hospitals in Bhopal") is None
 
-
-# ---------------------------------------------------------
-# P4-4: contact normalisation and booking references
-# ---------------------------------------------------------
 
 @pytest.mark.parametrize("value, expected", [
     ("9876543210", "9876543210"),

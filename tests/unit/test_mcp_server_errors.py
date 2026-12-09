@@ -1,4 +1,4 @@
-"""P4-3 (MCP servers): error replies carry no exception class or message.
+"""MCP servers: error replies carry no exception class or message.
 
 Each test makes a dependency raise an exception whose message holds a
 distinctive secret (as a real requests error would hold the request URL,
@@ -36,10 +36,6 @@ def raising(exc):
     return fail
 
 
-# ---------------------------------------------------------
-# hospital_db_mcp: input parsing errors
-# ---------------------------------------------------------
-
 def test_hospital_bad_date():
     reply = assert_clean(hospital_db_mcp.find_available_slots(1, "x-SECRET"))
     assert reply["error"] == "appointment_date must use YYYY-MM-DD."
@@ -64,10 +60,6 @@ def test_hospital_bad_timezone(call):
     reply = assert_clean(call())
     assert reply["error"] == "Unknown timezone."
 
-
-# ---------------------------------------------------------
-# HTTP servers: requests failures
-# ---------------------------------------------------------
 
 def http_error(status):
     response = requests.Response()
@@ -142,10 +134,6 @@ def test_who_request_failure(monkeypatch):
     assert "could not be reached" in reply["error"]
 
 
-# ---------------------------------------------------------
-# P5-6: drug interaction entries carry their own source
-# ---------------------------------------------------------
-
 import drug_safety_mcp  # noqa: E402
 
 
@@ -176,9 +164,6 @@ def test_reply_uses_the_entry_source():
 
     assert unverified["source"] == "UNVERIFIED - demo only"
     assert labelled["source"].startswith("FDA drug labeling")
-
-    listed = json.loads(drug_safety_mcp.list_known_interactions())
-    assert all(item["source"] for item in listed["interactions"])
 
 
 def test_hospital_db_connection_has_a_timeout(monkeypatch):

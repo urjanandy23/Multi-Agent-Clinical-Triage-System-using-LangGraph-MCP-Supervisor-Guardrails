@@ -1,4 +1,4 @@
-"""P2-3: LLM router with keyword fallback."""
+"""LLM router with keyword fallback."""
 
 import json
 import re
@@ -148,10 +148,6 @@ def test_router_prompt_treats_message_as_data():
         assert name in prompt
 
 
-# ---------------------------------------------------------
-# Item 6: the eval script runs offline and reports its metrics
-# ---------------------------------------------------------
-
 def test_eval_script_runs_offline(fake_mcp, fake_llm, capsys):
     import importlib.util
     from pathlib import Path
@@ -171,11 +167,6 @@ def test_eval_script_runs_offline(fake_mcp, fake_llm, capsys):
     assert fake_mcp.calls == [] and fake_llm.prompts == []
     assert "Routing accuracy" in capsys.readouterr().out
 
-
-# ---------------------------------------------------------
-# Eval follow-up: an ICD code question does not also pull in the
-# health agent just because it names a disease
-# ---------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
     "ICD-11 code for asthma",

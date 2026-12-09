@@ -1,7 +1,4 @@
-"""Prompt for the final answer (P3-5).
-
-The rules from the earlier 35-rule prompt, grouped into sections.
-"""
+"""Prompt for the final answer, its rules grouped into sections."""
 
 import json
 

@@ -161,9 +161,6 @@ app.mount(
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 
-# ---------------------------------------------------------
-# Rate limiting (in-memory, per process)
-# ---------------------------------------------------------
 # Counters live in this process's memory: they reset on restart and are
 # not shared between workers or replicas. The client is identified by the
 # connecting address (request.client.host); behind a reverse proxy that
@@ -310,10 +307,6 @@ async def clinical_triage(request_data: ClinicalRequest, request: Request):
             },
         )
 
-
-# ---------------------------------------------------------
-# Health check
-# ---------------------------------------------------------
 
 def _check_database_sync(database_url: str) -> bool:
     try:

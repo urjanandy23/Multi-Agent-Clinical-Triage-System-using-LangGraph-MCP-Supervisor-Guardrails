@@ -41,56 +41,6 @@ def get_request(endpoint, params):
 
 
 @mcp.tool()
-def normalize_medication_name(medication_name: str):
-    """Find approximate RxNorm matches for a medication name."""
-
-    name = medication_name.strip()
-
-    if not name:
-        return to_json({"error": "Medication name is required."})
-
-    if len(name) > 150:
-        return to_json({"error": "Medication name is too long."})
-
-    data = get_request(
-        "approximateTerm.json",
-        {
-            "term": name,
-            "maxEntries": 10,
-            "option": 1,
-        },
-    )
-
-    if "error" in data:
-        return to_json(data)
-
-    candidates = (
-        data.get("approximateGroup", {}).get("candidate", []) or []
-    )
-
-    results = []
-
-    for item in candidates:
-        results.append({
-            "rxcui": item.get("rxcui"),
-            "name": item.get("name"),
-            "score": item.get("score"),
-            "source": "RxNorm",
-        })
-
-    return to_json({
-        "query": name,
-        "match_count": len(results),
-        "matches": results,
-        "disclaimer": (
-            "Matches are terminology suggestions, not confirmation "
-            "of a prescribed medication or its suitability."
-        ),
-    })
-
-
-
-@mcp.tool()
 def get_rxnorm_drug_details(medication_name: str):
     """Identify a medication using exact/normalized RxNorm matches.
 
@@ -152,7 +102,6 @@ def get_rxnorm_drug_details(medication_name: str):
         concept = properties.get("properties", {}) or {}
         term_type = concept.get("tty")
 
-        # A direct ingredient match.
         if term_type == "IN":
             ingredient_id = str(concept.get("rxcui", rxcui))
             ingredient_name = concept.get("name", "")

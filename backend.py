@@ -58,10 +58,6 @@ _request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
 )
 
 
-# =========================================================
-# LLM CALLS: TIMEOUTS, RETRIES, PER-REQUEST DEADLINE (P2-5)
-# =========================================================
-
 # (env var, default seconds). Triage and router have deterministic
 # fallbacks, so they get a short budget; the final answer gets more.
 LLM_TIMEOUTS = {
@@ -181,10 +177,6 @@ async def invoke_llm(runnable, prompt, *, timeout: float, purpose: str):
     raise LLMUnavailable("error")  # not reached
 
 
-# =========================================================
-# CLINICAL WORKFLOW STATE
-# =========================================================
-
 class ClinicalState(TypedDict, total=False):
     """Shared state for the clinical LangGraph workflow."""
 
@@ -203,7 +195,7 @@ class ClinicalState(TypedDict, total=False):
     prompt_injection_detected: bool
     harmful_request_detected: bool
     self_harm_detected: bool
-    # Red-flag topics asked about as questions (P3-1): answered normally,
+    # Red-flag topics asked about as questions: answered normally,
     # with emergency_warning_note() appended outside the LLM text.
     emergency_info_topics: list[str]
 
@@ -229,7 +221,7 @@ class ClinicalState(TypedDict, total=False):
 
     final_answer: str
 
-    # Set by final_response for output_guardrail (P3-3): "llm" prose is
+    # Set by final_response for output_guardrail: "llm" prose is
     # checked; "verbatim" and "degraded" answers pass unchanged.
     answer_source: str
     draft_answer: str
@@ -241,10 +233,6 @@ class ClinicalState(TypedDict, total=False):
     workflow_status: str
     error: str
 
-
-# =========================================================
-# 1. CLINICAL INPUT GUARDRAILS
-# =========================================================
 
 MAX_INPUT_LENGTH = 4000
 
@@ -389,7 +377,6 @@ def validate_clinical_input(text: Any) -> dict:
 
     normalized = normalize_input(text)
 
-    # Emergency and self-harm checks run before the injection check.
     assessment = assess_emergency(normalized)
 
     if assessment.kind == "self_harm":
@@ -456,7 +443,7 @@ def validate_clinical_input(text: Any) -> dict:
         "prompt_injection_detected": False,
         "harmful_request_detected": False,
         "self_harm_detected": False,
-        # Red-flag topics asked about as a question (P3-1): answered,
+        # Red-flag topics asked about as a question: answered,
         # with a warning-signs note.
         "emergency_info_topics": (
             list(assessment.flags)
@@ -465,10 +452,6 @@ def validate_clinical_input(text: Any) -> dict:
         "risk_flags": [],
     }
 
-
-# =========================================================
-# 2. GENERAL HELPERS
-# =========================================================
 
 def stringify_result(result: Any) -> str:
     """Convert MCP or LLM output into readable text."""
@@ -666,10 +649,6 @@ def extract_medication_name(text: str) -> str:
     return match.group(0) if match else ""
 
 
-# =========================================================
-# 3. INPUT GUARDRAIL NODE
-# =========================================================
-
 async def input_guardrail(state: ClinicalState) -> dict:
     """Validate user input before supervisor or specialist execution."""
 
@@ -778,10 +757,6 @@ async def input_guardrail(state: ClinicalState) -> dict:
     }
 
 
-# =========================================================
-# 4. MULTI-AGENT SUPERVISOR
-# =========================================================
-
 
 AGENT_KEYWORDS = {
     "hospital_agent": [
@@ -874,7 +849,7 @@ AGENT_KEYWORDS = {
 }
 
 
-# Words that follow "take X with ..." but are not medicines (P0-4).
+# Words that follow "take X with ..." but are not medicines.
 NON_DRUG_WORDS = frozenset({
     "food", "foods", "water", "milk", "juice", "meal", "meals", "coffee",
     "tea", "breakfast", "lunch", "dinner", "it", "them", "this", "that",
@@ -943,7 +918,7 @@ def extract_medication_pair(text: str) -> tuple[str, str] | None:
     """Extract two medication names from common interaction questions.
 
     A name is one word, or a known multi-word name such as "potassium
-    chloride" (P0-5). Food and drink words are never medicines (P0-4).
+    chloride". Food and drink words are never medicines.
     """
 
     normalized = normalize_input(text).strip().lower()
@@ -1014,12 +989,10 @@ def keyword_fallback_router(text: str) -> list[str]:
     normalized = normalize_input(text).strip().lower()
     selected = []
 
-    # Initial routing based on existing project keywords.
     for agent_name, keywords in AGENT_KEYWORDS.items():
         if any(keyword in normalized for keyword in keywords):
             selected.append(agent_name)
 
-    # Identify medication-pair and interaction requests.
     medication_pair = extract_medication_pair(normalized)
 
     interaction_requested = bool(medication_pair) or bool(
@@ -1033,7 +1006,6 @@ def keyword_fallback_router(text: str) -> list[str]:
         )
     )
 
-    # Identify requests for individual medication information.
     medication_information_requested = bool(
         re.search(
             r"\b(side effects?|adverse effects?|precautions?|"
@@ -1051,13 +1023,10 @@ def keyword_fallback_router(text: str) -> list[str]:
         )
     )
 
-    # Interaction requests always use the drug-safety specialist.
     if interaction_requested:
         if "drug_safety_agent" not in selected:
             selected.append("drug_safety_agent")
 
-    # Do not run individual medication lookup for an
-    # interaction-only question.
     if interaction_requested and not medication_information_requested:
         selected = [
             agent
@@ -1065,8 +1034,6 @@ def keyword_fallback_router(text: str) -> list[str]:
             if agent != "medication_information_agent"
         ]
 
-    # Run medication information when the user also requests
-    # uses, side effects, precautions, warnings, or similar details.
     elif medication_information_requested:
         if "medication_information_agent" not in selected:
             selected.append("medication_information_agent")
@@ -1084,12 +1051,7 @@ def keyword_fallback_router(text: str) -> list[str]:
     if not selected:
         selected.append("health_information_agent")
 
-    # Preserve the original keyword-based specialist ordering.
     return list(dict.fromkeys(selected))
-
-# =========================================================
-# TRIAGE CLASSIFIER (P2-1)
-# =========================================================
 
 Urgency = Literal[
     "emergency", "urgent", "routine", "self_care", "not_applicable"
@@ -1185,7 +1147,7 @@ def _dedupe(items: list[str]) -> list[str]:
 # Deterministic rules are emergencies only, from the shared check in
 # emergency.py (the same one input_guardrail runs on every message). No
 # "urgent" rules: none could be tied to a cited public source here, so none
-# were invented (see CHANGELOG_HARDENING.md).
+# were invented.
 def rule_based_triage(text: str) -> TriageResult | None:
     assessment = assess_emergency(text or "")
 
@@ -1405,9 +1367,6 @@ def route_after_triage(state: ClinicalState) -> str:
     return "supervisor"
 
 
-
-# --- LLM router (P2-3) ---
-
 ROUTABLE_AGENTS = {
     "hospital_agent": "hospitals, doctors, slots, booking or cancelling "
                       "appointments",
@@ -1508,7 +1467,7 @@ async def supervisor_agent(state: ClinicalState) -> dict:
     if detect_write_intents(text) and "hospital_agent" not in selected_agents:
         selected_agents = ["hospital_agent", *selected_agents]
 
-    # A question about an emergency topic (shared check, P3-1) is always
+    # A question about an emergency topic (shared check) is always
     # answered from health information.
     if (state.get("emergency_info_topics")
             and "health_information_agent" not in selected_agents):
@@ -1525,10 +1484,6 @@ async def supervisor_agent(state: ClinicalState) -> dict:
         "supervisor_reasoning": path,
         "workflow_status": "specialists_selected",
     }
-
-# =========================================================
-# 5. SPECIALIST AGENTS
-# =========================================================
 
 APPOINTMENT_TIMEZONE_OFFSET = "+05:30"
 
@@ -2145,7 +2100,6 @@ async def drug_safety_agent(state: ClinicalState) -> dict:
 
     text = state.get("normalized_input", "").strip()
 
-    # Extract both medication names using the shared helper.
     pair = extract_medication_pair(text)
 
     if not pair:
@@ -2277,7 +2231,6 @@ async def medication_information_agent(
         """Safely convert MCP tool output into a dictionary."""
 
         if isinstance(value, dict):
-            # Handle dictionaries containing MCP text content.
             if isinstance(value.get("text"), str):
                 return parse_tool_result(value["text"])
 
@@ -2328,10 +2281,6 @@ async def medication_information_agent(
         f"Medication: {medication.title()}",
     ]
 
-    # --------------------------------------------------
-    # 1. RxNorm medication identification
-    # --------------------------------------------------
-
     try:
         rxnorm_result = await call_mcp_tool(
             "rxnorm",
@@ -2359,7 +2308,6 @@ async def medication_information_agent(
     if not isinstance(ingredients, list):
         ingredients = []
 
-    # Keep only complete ingredient records.
     valid_ingredients = [
         item
         for item in ingredients
@@ -2431,10 +2379,6 @@ async def medication_information_agent(
     )
 
 
-    # --------------------------------------------------
-    # 2. Retrieve detailed MedlinePlus information
-    # --------------------------------------------------
-
     medlineplus_data = {}
 
     if rxcui:
@@ -2470,10 +2414,6 @@ async def medication_information_agent(
         )
     
     
-    # --------------------------------------------------
-    # 2. Retrieve US FDA product-label information
-    # --------------------------------------------------
-
     fda_data = {}
 
     try:
@@ -2764,10 +2704,6 @@ async def medication_information_agent(
             f"- Source: {page_url}"
         )
 
-    # --------------------------------------------------
-    # 3. Extract the four retrieved information sections
-    # --------------------------------------------------
-
     side_effects = get_section_items(
         medlineplus_data,
         "side_effects",
@@ -2833,10 +2769,6 @@ async def medication_information_agent(
             sections.append("- " + item)
 
     cap_source(medlineplus_start)
-
-    # --------------------------------------------------
-    # 4. Clinical limitations and safety information
-    # --------------------------------------------------
 
     sections.append(
         "\nCLINICAL LIMITATION\n"
@@ -2917,7 +2849,6 @@ async def health_information_agent(state: ClinicalState) -> dict:
     ))
 
 
-    # Search the medical topic together with the requested information type.
     search_queries = []
 
     asks_for_symptoms = bool(re.search(
@@ -3157,10 +3088,6 @@ async def icd_information_agent(state: ClinicalState) -> dict:
     }
 
 
-# =========================================================
-# 6. PARALLEL SPECIALIST ORCHESTRATION
-# =========================================================
-
 SPECIALIST_FUNCTIONS = {
     "hospital_agent": hospital_agent,
     "drug_safety_agent": drug_safety_agent,
@@ -3247,10 +3174,6 @@ async def specialist_orchestrator(state: ClinicalState) -> dict:
 
     return combined_updates
 
-
-# =========================================================
-# 7. GUARDED FINAL RESPONSE
-# =========================================================
 
 
 async def final_response_agent(state: ClinicalState) -> dict:
@@ -3357,7 +3280,7 @@ async def final_response_agent(state: ClinicalState) -> dict:
     }
 
     # Rules in prompts.py; every retrieved result is cleaned and wrapped in
-    # its own <retrieved_source> block (P3-4).
+    # its own <retrieved_source> block.
     prompt = build_final_prompt(
         question=state.get("user_input", ""),
         context={
@@ -3534,10 +3457,6 @@ def degraded_final_answer(
     }
 
 
-
-# =========================================================
-# 7b. RETRIEVED CONTENT (P3-4) AND OUTPUT GUARDRAIL (P3-3)
-# =========================================================
 
 def retrieved_source_max_chars() -> int:
     return int(os.getenv("RETRIEVED_SOURCE_MAX_CHARS", "6000"))
@@ -3816,10 +3735,6 @@ async def output_guardrail(state: ClinicalState) -> dict:
     }
 
 
-# =========================================================
-# 8. CONFIRMED APPOINTMENT ACTIONS (HUMAN-IN-THE-LOOP)
-# =========================================================
-
 # The whole reply must be one of these: an unconditional yes.
 AFFIRMATIVE_REPLY_PATTERN = re.compile(
     r"(?:y|yes|yes please|yes,? i confirm|i confirm|confirm|confirmed|"
@@ -4003,10 +3918,6 @@ async def appointment_action(
     return update
 
 
-# =========================================================
-# 9. LANGGRAPH ROUTING
-# =========================================================
-
 def route_after_guardrail(state: ClinicalState) -> str:
     """Stop blocked or emergency requests before specialist execution."""
 
@@ -4025,10 +3936,6 @@ def route_after_final_response(state: ClinicalState) -> str:
 
     return "end"
 
-
-# =========================================================
-# 10. BUILD THE CLINICAL GRAPH
-# =========================================================
 
 def build_graph(checkpointer=None):
     """Compile the clinical workflow with the given checkpointer."""
@@ -4095,10 +4002,6 @@ def set_clinical_graph(graph) -> None:
 def get_clinical_graph():
     return _active_graph
 
-
-# =========================================================
-# 11. PUBLIC BACKEND FUNCTION
-# =========================================================
 
 # Fields produced during one turn. They are reset at the start of every
 # new request so results from an earlier turn on the same thread
@@ -4221,14 +4124,10 @@ async def _pending_interrupt(graph, config: dict) -> dict | None:
     return None
 
 
-# ---------------------------------------------------------
-# Per-thread serialization
-# ---------------------------------------------------------
-
 # Requests on the same thread run one at a time, so two concurrent
 # confirmations cannot both resume the same interrupt. This protects a
 # single process only; with several workers the DB-level double-booking
-# guard (P5-2) is the backstop.
+# guard is the backstop.
 _thread_locks: dict[str, asyncio.Lock] = {}
 _thread_lock_users: dict[str, int] = {}
 

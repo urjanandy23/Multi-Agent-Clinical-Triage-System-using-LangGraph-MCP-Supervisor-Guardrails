@@ -151,10 +151,6 @@ def appointment_help_text(text: str) -> str | None:
     return None
 
 
-# ---------------------------------------------------------
-# P4-4: patient contact and booking reference
-# ---------------------------------------------------------
-
 EMAIL = re.compile(r"[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}")
 PHONE = re.compile(r"\+?\d{10,15}")
 

@@ -64,7 +64,7 @@ CREATE INDEX IF NOT EXISTS idx_appointments_doctor_time
 CREATE INDEX IF NOT EXISTS idx_appointments_status
     ON appointments(status);
 
--- P4-4: random booking reference given to the patient; the integer id
+-- Random booking reference given to the patient; the integer id
 -- stays internal. ALTER covers databases created before the column.
 ALTER TABLE appointments
     ADD COLUMN IF NOT EXISTS booking_reference VARCHAR(12);
@@ -72,7 +72,7 @@ ALTER TABLE appointments
 CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_booking_reference
     ON appointments(booking_reference);
 
--- P5-2: at most one booked appointment per doctor and time. Cancelled
+-- At most one booked appointment per doctor and time. Cancelled
 -- rows do not count, so a cancelled slot can be booked again.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_one_booking_per_slot
     ON appointments(doctor_id, appointment_at)

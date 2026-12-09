@@ -1,4 +1,4 @@
-"""P1-1: graph state persisted in PostgreSQL across requests.
+"""Graph state persisted in PostgreSQL across requests.
 
 Request 1 and request 2 use two separately built graphs (and two
 connection pools) on the same database, as after an application restart.

@@ -223,5 +223,5 @@ check_slots.py
 
 # Python virtual environment
 .venv/
-# Local assistant files and manual smoke-test output
+# Local assistant files and reports
 reports/

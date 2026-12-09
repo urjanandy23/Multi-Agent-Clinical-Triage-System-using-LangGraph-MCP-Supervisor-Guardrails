@@ -3,10 +3,6 @@ import asyncio
 import backend
 
 
-# ---------------------------------------------------------
-# TEST 1: SINGLE-AGENT ROUTING
-# ---------------------------------------------------------
-
 async def test_single_agent_routing():
 
     state = {
@@ -23,10 +19,6 @@ async def test_single_agent_routing():
 
     print("PASS: Single-agent routing")
 
-
-# ---------------------------------------------------------
-# TEST 2: HOSPITAL + HEALTH ROUTING
-# ---------------------------------------------------------
 
 async def test_hospital_and_health_routing():
 
@@ -48,10 +40,6 @@ async def test_hospital_and_health_routing():
 
     print("PASS: Hospital and health multi-agent routing")
 
-
-# ---------------------------------------------------------
-# TEST 3: MEDICATION + DRUG SAFETY ROUTING
-# ---------------------------------------------------------
 
 async def test_medication_and_drug_safety_routing():
 
@@ -75,10 +63,6 @@ async def test_medication_and_drug_safety_routing():
     print("PASS: Medication and drug safety routing")
 
 
-# ---------------------------------------------------------
-# TEST 4: ICD + HEALTH ROUTING
-# ---------------------------------------------------------
-
 async def test_icd_and_health_routing():
 
     state = {
@@ -98,10 +82,6 @@ async def test_icd_and_health_routing():
     print("PASS: ICD and health multi-agent routing")
 
 
-# ---------------------------------------------------------
-# TEST 5: DEFAULT ROUTING
-# ---------------------------------------------------------
-
 async def test_default_routing():
 
     state = {
@@ -116,10 +96,6 @@ async def test_default_routing():
 
     print("PASS: Default health-information routing")
 
-
-# ---------------------------------------------------------
-# TEST 6: MULTI-AGENT ORCHESTRATION
-# ---------------------------------------------------------
 
 async def test_parallel_orchestration():
 
@@ -181,10 +157,6 @@ async def test_parallel_orchestration():
         )
 
 
-# ---------------------------------------------------------
-# TEST 7: SPECIALIST FAILURE IS ISOLATED
-# ---------------------------------------------------------
-
 async def test_specialist_failure_isolation():
 
     original_functions = backend.SPECIALIST_FUNCTIONS.copy()
@@ -235,10 +207,6 @@ async def test_specialist_failure_isolation():
         )
 
 
-# ---------------------------------------------------------
-# RUN ALL TESTS
-# ---------------------------------------------------------
-
 async def main():
 
     await test_single_agent_routing()
@@ -255,7 +223,7 @@ async def main():
 
     await test_specialist_failure_isolation()
 
-    print("\nALL PHASE 8 ORCHESTRATION TESTS PASSED")
+    print("\nALL ORCHESTRATION TESTS PASSED")
 
 
 if __name__ == "__main__":

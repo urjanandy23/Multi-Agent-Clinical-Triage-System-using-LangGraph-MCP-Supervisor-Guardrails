@@ -1,4 +1,4 @@
-"""P1-1 / P1-8: checkpointer selection and a truthful /health endpoint."""
+"""Checkpointer selection and a truthful /health endpoint."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -118,10 +118,6 @@ def test_api_passes_thread_and_confirm(client_factory, monkeypatch):
     }
 
 
-# ---------------------------------------------------------
-# Item 5: per-IP rate limit and failed-cancel throttle
-# ---------------------------------------------------------
-
 @pytest.fixture
 def api(monkeypatch):
     monkeypatch.setenv("CHECKPOINTER", "memory")
@@ -218,10 +214,6 @@ def test_successful_cancel_requests_are_not_counted(api, monkeypatch):
         assert post(client, "Cancel booking K7MZQ2PX4D, contact 9876543210"
                     ).status_code == 200
 
-
-# ---------------------------------------------------------
-# Security audit fixes
-# ---------------------------------------------------------
 
 def test_rate_limit_429_is_audited_without_message_text(api, monkeypatch,
                                                         caplog):

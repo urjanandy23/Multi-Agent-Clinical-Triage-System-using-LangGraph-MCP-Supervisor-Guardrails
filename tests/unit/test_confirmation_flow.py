@@ -1,8 +1,6 @@
-"""Phase 1: conversation state and interrupt-based confirmation.
-
-Covers P1-2 (thread_id in graph config), P1-4 (interrupt confirmation),
-P1-5 (availability before confirmation), P1-6 (doctor by name) and
-P1-7 (structured status).
+"""Conversation state and interrupt-based confirmation: thread_id in the
+graph config, availability before confirmation, doctor by name and
+structured status.
 """
 
 import json
@@ -73,10 +71,6 @@ async def ask(text, thread_id, confirm=None, action_id=None):
         action_id=action_id,
     )
 
-
-# ---------------------------------------------------------
-# P1-4: confirmation flow
-# ---------------------------------------------------------
 
 async def test_original_request_never_counts_as_confirmation(booking_services):
     result = await ask("Please book " + BOOK_REQUEST[5:], "thread_please_1")
@@ -238,10 +232,6 @@ def test_affirmative_classifier(reply, expected):
     assert backend.is_affirmative_reply(reply) is expected
 
 
-# ---------------------------------------------------------
-# P1-5: availability is checked before confirmation
-# ---------------------------------------------------------
-
 async def test_unavailable_slot_never_reaches_confirmation(booking_services):
     booking_services.responses["find_available_slots"] = slots(
         times=("10:00", "10:30")
@@ -268,10 +258,6 @@ async def test_unavailable_slot_answer_is_not_paraphrased(
     assert "has no available slots" in result["answer"]
     assert fake_llm.prompts == []
 
-
-# ---------------------------------------------------------
-# P1-6: doctor named instead of a numeric ID
-# ---------------------------------------------------------
 
 MEERA = {
     "doctor_id": 2,
@@ -335,10 +321,6 @@ async def test_unknown_doctor_name(booking_services):
     assert not booking_services.called("find_available_slots")
 
 
-# ---------------------------------------------------------
-# P1-2: thread_id is passed through the graph config
-# ---------------------------------------------------------
-
 async def test_threads_have_separate_state(fake_mcp):
     fake_mcp.responses["search_hospitals"] = json.dumps([])
     graph = backend.get_clinical_graph()
@@ -373,10 +355,6 @@ async def test_new_turn_does_not_reuse_previous_results(fake_mcp):
     assert state.values["hospital_results"] == ""
 
 
-# ---------------------------------------------------------
-# P1-7: orchestrator reads structured status, not prose
-# ---------------------------------------------------------
-
 async def test_status_not_derived_from_text(monkeypatch):
     async def hospital(state):
         # Prose mentions confirmation, but no structured status is set.
@@ -390,10 +368,6 @@ async def test_status_not_derived_from_text(monkeypatch):
 
     assert result["workflow_status"] == "specialists_completed"
 
-
-# ---------------------------------------------------------
-# P4-4: booking reference and contact-checked cancellation
-# ---------------------------------------------------------
 
 REF = "K7MZQ2PX4D"
 CONTACT = "9876543210"
@@ -521,11 +495,6 @@ async def test_cancel_with_wrong_contact_is_not_staged(ref_services):
     assert "No active appointment matches" in result["answer"]
     assert not ref_services.called("cancel_appointment")
 
-
-# ---------------------------------------------------------
-# Item 5: one audit line per booking / cancel / failed cancel,
-# with the booking reference and outcome only
-# ---------------------------------------------------------
 
 def audit_lines(caplog):
     return [r.getMessage() for r in caplog.records

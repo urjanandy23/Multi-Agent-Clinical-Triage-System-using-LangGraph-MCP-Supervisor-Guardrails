@@ -1,4 +1,4 @@
-"""P3-5: the final-answer prompt lives in prompts.py, in grouped sections.
+"""The final-answer prompt lives in prompts.py, in grouped sections.
 
 These tests check structure only.
 """
@@ -47,7 +47,6 @@ def test_sources_and_context_included():
 
 
 def test_no_word_target_and_no_unsourced_examples():
-    # Shorter answers were accepted after the Phase 3 comparison.
     assert "400-700" not in prompts.FINAL_RULES
     assert "words" not in prompts.FINAL_RULES
     assert ("Do not give examples, conditions or links that are not in the "

@@ -1,8 +1,5 @@
-"""Phase 0: reproduce the code-review findings (HARDENING_TASK.md section 2).
-
-Each reproduced finding is marked xfail(strict=True). The phase that fixes
-a finding removes its marker so the test must pass from then on.
-"""
+"""Regression tests for confirmation, medication-pair parsing and
+emergency-detection bugs."""
 
 import json
 from datetime import date, timedelta
@@ -35,10 +32,6 @@ def slots_response(doctor_id: int, day: str, times: list[str]) -> str:
     })
 
 
-# ---------------------------------------------------------
-# P0-1: "Please cancel" bypasses confirmation
-# ---------------------------------------------------------
-
 async def test_p0_1_please_cancel_requires_confirmation(fake_mcp):
     fake_mcp.responses["cancel_appointment"] = json.dumps({
         "message": "Appointment cancelled successfully.",
@@ -62,10 +55,6 @@ async def test_p0_1_please_cancel_requires_confirmation(fake_mcp):
     assert result.get("workflow_status") == "awaiting_confirmation"
 
 
-# ---------------------------------------------------------
-# P0-2: "Please book" books immediately
-# ---------------------------------------------------------
-
 async def test_p0_2_please_book_requires_separate_confirmation(fake_mcp):
     fake_mcp.responses["find_available_slots"] = slots_response(
         1, FUTURE_MONDAY, ["09:00", "09:30"]
@@ -88,10 +77,6 @@ async def test_p0_2_please_book_requires_separate_confirmation(fake_mcp):
     assert result.get("workflow_status") == "awaiting_confirmation"
 
 
-# ---------------------------------------------------------
-# P0-3: awaiting_confirmation status overwritten
-# ---------------------------------------------------------
-
 async def test_p0_3_orchestrator_keeps_awaiting_confirmation(monkeypatch):
     async def fake_hospital_agent(state):
         return {
@@ -111,10 +96,6 @@ async def test_p0_3_orchestrator_keeps_awaiting_confirmation(monkeypatch):
     assert result["workflow_status"] == "awaiting_confirmation"
 
 
-# ---------------------------------------------------------
-# P0-4 / P0-5: medication-pair parsing
-# ---------------------------------------------------------
-
 def test_p0_4_non_drug_word_is_not_a_drug():
     assert backend.extract_medication_pair(
         "taking paracetamol with food"
@@ -126,12 +107,6 @@ def test_p0_5_multi_word_drug_name():
         "interaction between lisinopril and potassium chloride"
     ) == ("lisinopril", "potassium chloride")
 
-
-# ---------------------------------------------------------
-# P0-6: emergency detection false positives / negatives.
-# Fixed in P3-1 (shared emergency module); the full table is in
-# tests/unit/test_emergency_cases.py.
-# ---------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
     "what causes chest pain?",
@@ -154,12 +129,6 @@ def test_p0_6_informational_is_not_emergency(text):
 def test_p0_6_emergency_is_flagged(text):
     assert backend.assess_emergency(text).escalate is True
 
-
-# ---------------------------------------------------------
-# P0-8: confirmation in a second request on the same thread.
-# Phase 0 recorded that nothing was booked; since Phase 1 (P1-1, P1-2,
-# P1-4) this is the acceptance test: the booking happens only then.
-# ---------------------------------------------------------
 
 async def test_p0_8_confirmation_in_second_request(fake_mcp):
     fake_mcp.responses["find_available_slots"] = slots_response(
@@ -200,10 +169,6 @@ async def test_p0_8_confirmation_in_second_request(fake_mcp):
     assert second["workflow_status"] == "appointment_booking_completed"
     assert "booked successfully" in second["answer"]
 
-
-# ---------------------------------------------------------
-# P0-4 / P0-5 follow-up: more parsing cases and name validation
-# ---------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
     "can I take paracetamol with milk?",

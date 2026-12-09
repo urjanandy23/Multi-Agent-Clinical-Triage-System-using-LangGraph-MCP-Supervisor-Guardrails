@@ -1,4 +1,4 @@
-"""P2-1: triage classifier (rules + LLM), P2-2 API field."""
+"""Triage classifier (rules + LLM) and its API field."""
 
 import json
 
@@ -18,10 +18,6 @@ def triage_calls(fake_llm):
     return [p for name, p in fake_llm.structured_prompts
             if name == "TriageAssessment"]
 
-
-# ---------------------------------------------------------
-# Gate: skip the LLM only for clearly non-symptom requests
-# ---------------------------------------------------------
 
 @pytest.mark.parametrize("text", [
     "Find hospitals in Bhopal",
@@ -53,10 +49,6 @@ def test_gate_skips_clear_non_symptom_requests(text):
 def test_gate_classifies_everything_else(text):
     assert backend.triage_gate(text) == "classify"
 
-
-# ---------------------------------------------------------
-# Emergency rules run on every message
-# ---------------------------------------------------------
 
 async def test_emergency_rule_without_llm(fake_llm):
     fake_llm.structured["TriageAssessment"] = ROUTINE
@@ -103,10 +95,6 @@ def test_llm_may_raise_urgency():
     assert merged["confidence"] == "high"
 
 
-# ---------------------------------------------------------
-# LLM path
-# ---------------------------------------------------------
-
 async def test_symptom_report_uses_llm(fake_llm, fake_mcp):
     fake_mcp.responses["search_health_topics"] = json.dumps({"results": []})
     fake_llm.structured["TriageAssessment"] = ROUTINE
@@ -148,7 +136,7 @@ async def test_llm_failure_falls_back_to_rules(fake_llm, fake_mcp, failure):
     )
 
     triage = result["triage"]
-    # D: an explicit "unassessed" state, never a "routine" level.
+    # An explicit "unassessed" state, never a "routine" level.
     assert triage["assessed"] is False
     assert triage["urgency"] == "not_applicable"
     assert triage["urgency"] in backend.URGENCY_RANK  # still a valid level
@@ -207,10 +195,6 @@ async def test_triage_prompt_treats_message_as_data(fake_llm, fake_mcp):
     assert "not a diagnosis" in prompt.lower()
     assert "I have had a mild headache for two days" in prompt
 
-
-# ---------------------------------------------------------
-# State and API shape
-# ---------------------------------------------------------
 
 async def test_triage_is_reset_each_turn(fake_llm, fake_mcp):
     fake_mcp.responses["search_hospitals"] = json.dumps([])

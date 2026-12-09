@@ -1,4 +1,4 @@
-"""Shared emergency and self-harm check (P3-1, P3-2).
+"""Shared emergency and self-harm check.
 
 The single source used by the input guardrail, the triage rules and the
 router. Phrase lists live in guardrails/emergency_terms.json.
@@ -116,10 +116,6 @@ def assess_emergency(text: str) -> EmergencyAssessment:
 
     return EmergencyAssessment("emergency", tuple(flags))
 
-
-# ---------------------------------------------------------
-# Configured numbers and fixed replies (P3-2)
-# ---------------------------------------------------------
 
 # Tele-MANAS, the national tele mental health programme of the Ministry of
 # Health and Family Welfare, Government of India. Numbers checked on

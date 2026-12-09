@@ -8,20 +8,12 @@ from mcp.server.fastmcp import FastMCP
 from safe_logging import configure_logging
 
 
-# =========================================================
-# Configuration
-# =========================================================
-
 BASE_DIR = Path(__file__).resolve().parent
 
 DATA_FILE = BASE_DIR / "data" / "drug_interactions.json"
 
 mcp = FastMCP("drug-safety")
 
-
-# =========================================================
-# Load and validate interaction dataset
-# =========================================================
 
 def normalize_drug_name(name: str) -> str:
     """Normalize a medication name for case-insensitive matching."""
@@ -90,10 +82,6 @@ def load_interactions() -> list[dict]:
 
     return interactions
 
-
-# =========================================================
-# Tool 1: Check two medications
-# =========================================================
 
 @mcp.tool()
 def check_drug_interaction(
@@ -166,44 +154,6 @@ def check_drug_interaction(
         ),
     }, indent=2)
 
-
-# =========================================================
-# Tool 2: List available demonstration interactions
-# =========================================================
-
-@mcp.tool()
-def list_known_interactions() -> str:
-    """
-    List all medication pairs in the local demonstration dataset.
-    """
-
-    interactions = load_interactions()
-
-    result = [
-        {
-            "drug_a": item["drug_a"],
-            "drug_b": item["drug_b"],
-            "severity": item["severity"],
-            "description": item["description"],
-            "source": item["source"],
-        }
-        for item in interactions
-    ]
-
-    return json.dumps({
-        "source": "Local demonstration dataset",
-        "interaction_count": len(result),
-        "interactions": result,
-        "clinical_disclaimer": (
-            "This limited demonstration dataset is not a "
-            "validated clinical reference."
-        ),
-    }, indent=2)
-
-
-# =========================================================
-# Start MCP server
-# =========================================================
 
 if __name__ == "__main__":
     configure_logging()

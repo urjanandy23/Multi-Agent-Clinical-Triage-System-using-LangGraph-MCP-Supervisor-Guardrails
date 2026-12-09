@@ -26,10 +26,6 @@ from dotenv import load_dotenv
 from intent import new_booking_reference
 
 
-# ---------------------------------------------------------
-# 1. Project configuration
-# ---------------------------------------------------------
-
 BASE_DIR = Path(__file__).resolve().parent
 
 load_dotenv(BASE_DIR / ".env", override=True)
@@ -44,10 +40,6 @@ if not DATABASE_URL:
 
 DRUG_INTERACTIONS_FILE = BASE_DIR / "data" / "drug_interactions.json"
 
-
-# ---------------------------------------------------------
-# 2. Demonstration hospital and department data
-# ---------------------------------------------------------
 
 HOSPITAL_NAME = "City Care Hospital"
 HOSPITAL_ADDRESS = "Main Road"
@@ -94,10 +86,6 @@ AVAILABILITY_WINDOWS = [
 
 SLOT_MINUTES = 30
 
-
-# ---------------------------------------------------------
-# 3. Validate the drug interaction JSON file
-# ---------------------------------------------------------
 
 def validate_drug_interactions():
     if not DRUG_INTERACTIONS_FILE.is_file():
@@ -148,10 +136,6 @@ def validate_drug_interactions():
     return len(interactions)
 
 
-# ---------------------------------------------------------
-# 4. Create or retrieve hospital
-# ---------------------------------------------------------
-
 def get_or_create_hospital(cursor):
     cursor.execute(
         """
@@ -185,10 +169,6 @@ def get_or_create_hospital(cursor):
     return row[0]
 
 
-# ---------------------------------------------------------
-# 5. Create or retrieve departments
-# ---------------------------------------------------------
-
 def get_or_create_department(cursor, hospital_id, department_name):
     cursor.execute(
         """
@@ -218,10 +198,6 @@ def get_or_create_department(cursor, hospital_id, department_name):
 
     return row[0]
 
-
-# ---------------------------------------------------------
-# 6. Create or retrieve doctors
-# ---------------------------------------------------------
 
 def get_or_create_doctor(cursor, department_id, doctor):
     cursor.execute(
@@ -270,10 +246,6 @@ def get_or_create_doctor(cursor, department_id, doctor):
 
     return row[0], row[1]
 
-
-# ---------------------------------------------------------
-# 7. Add recurring doctor availability
-# ---------------------------------------------------------
 
 def seed_doctor_availability(cursor, doctor_id):
     """Make the doctor's windows exactly the configured ones.
@@ -339,10 +311,6 @@ def seed_doctor_availability(cursor, doctor_id):
     return inserted
 
 
-# ---------------------------------------------------------
-# 8. Booking references for appointments made before P4-4
-# ---------------------------------------------------------
-
 def backfill_booking_references(cursor):
     cursor.execute(
         "SELECT id FROM appointments WHERE booking_reference IS NULL"
@@ -357,10 +325,6 @@ def backfill_booking_references(cursor):
 
     return len(ids)
 
-
-# ---------------------------------------------------------
-# 9. Main database seeding process
-# ---------------------------------------------------------
 
 def main():
     interaction_count = validate_drug_interactions()
@@ -432,7 +396,6 @@ def main():
             if backfilled:
                 print(f"Booking references added: {backfilled}")
 
-            # Display final database counts.
             print("\nDatabase totals after seeding:")
 
             for table_name in (

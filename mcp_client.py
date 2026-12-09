@@ -10,10 +10,6 @@ from langchain_groq import ChatGroq
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
 
-# ---------------------------------------------------------
-# Environment and project configuration
-# ---------------------------------------------------------
-
 BASE_DIR = Path(__file__).resolve().parent
 
 load_dotenv(BASE_DIR / ".env", override=False)
@@ -34,15 +30,11 @@ def require_env(name: str) -> str:
     return value
 
 
-# ---------------------------------------------------------
-# Groq language model
-# ---------------------------------------------------------
-
 _llm = None
 
 
 def get_llm() -> ChatGroq:
-    """The Groq client, created on first use (P6-1).
+    """The Groq client, created on first use.
 
     Importing this module or backend needs no GROQ_API_KEY; only the
     first real LLM call does.
@@ -62,10 +54,6 @@ def get_llm() -> ChatGroq:
 
     return _llm
 
-
-# ---------------------------------------------------------
-# Clinical MCP server configuration
-# ---------------------------------------------------------
 
 PYTHON_COMMAND = sys.executable
 SERVER_ENV = os.environ.copy()
@@ -109,10 +97,6 @@ MCP_SERVERS = {
     },
 }
 
-
-# ---------------------------------------------------------
-# Multi-server MCP client
-# ---------------------------------------------------------
 
 client = MultiServerMCPClient(MCP_SERVERS)
 

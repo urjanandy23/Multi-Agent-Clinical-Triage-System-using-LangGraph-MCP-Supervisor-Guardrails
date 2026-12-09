@@ -96,7 +96,6 @@ def search_health_topics(query: str):
                     content.itertext()
                 ).strip()
 
-        # Ignore empty URLs and duplicate articles.
         if not url or url in seen_urls:
             continue
 
@@ -262,7 +261,6 @@ class MedlinePlusSectionParser(HTMLParser):
             if tag in ("h1", "h2", "h3", "h4"):
                 heading = value.lower()
 
-                # Reset the previous section whenever a new heading appears.
                 self.current_section = None
 
                 if "side effect" in heading:

@@ -118,7 +118,6 @@ function showWorkflow(data) {
   if (section) section.classList.remove("hidden");
 }
 
-// Convert specialist result strings into readable JavaScript objects.
 function parseSpecialistResult(result) {
   if (!result) return null;
 
@@ -136,8 +135,6 @@ function parseSpecialistResult(result) {
 
   return null;
 }
-
-// Display clinician review information without exposing raw JSON.
 
 
 function showResult(answer, threadId, data = {}) {

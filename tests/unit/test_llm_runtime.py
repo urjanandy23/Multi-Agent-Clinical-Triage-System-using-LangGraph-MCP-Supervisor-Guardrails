@@ -1,4 +1,4 @@
-"""P2-5: timeouts, retries, deadline and the degraded final answer."""
+"""Timeouts, retries, deadline and the degraded final answer."""
 
 import asyncio
 import json
@@ -142,10 +142,6 @@ def test_timeouts_from_config(monkeypatch):
     assert backend.llm_timeout("triage") == 3
 
 
-# ---------------------------------------------------------
-# Degraded final answer
-# ---------------------------------------------------------
-
 @pytest.fixture
 def failing_final_llm(monkeypatch, fake_llm):
     async def failing(prompt):
@@ -235,10 +231,6 @@ def booking_fixtures(fake_mcp):
     }
 
 
-# ---------------------------------------------------------
-# Per-request deadline
-# ---------------------------------------------------------
-
 async def test_request_deadline(monkeypatch, fake_mcp):
     monkeypatch.setenv("REQUEST_DEADLINE_SECONDS", "0.2")
 
@@ -259,10 +251,6 @@ async def test_request_deadline(monkeypatch, fake_mcp):
     assert result["request_id"] in result["answer"]
     assert "TimeoutError" not in json.dumps(result)
 
-
-# ---------------------------------------------------------
-# E: safety disclaimers survive truncation
-# ---------------------------------------------------------
 
 def test_degraded_disclaimers_outside_truncation():
     state = {"request_id": "r1"}
@@ -303,10 +291,6 @@ def test_degraded_no_disclaimer_for_absent_sources():
 
     assert backend.SOURCE_DISCLAIMERS["drug_safety_result"] not in answer
 
-
-# ---------------------------------------------------------
-# P6-1: the LLM client is created lazily
-# ---------------------------------------------------------
 
 import os  # noqa: E402
 import subprocess  # noqa: E402

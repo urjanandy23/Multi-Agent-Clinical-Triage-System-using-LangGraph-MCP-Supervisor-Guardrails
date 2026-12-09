@@ -1,6 +1,6 @@
 {
   "_comment": [
-    "Single source for emergency and self-harm phrases (P3-1), read by emergency.py.",
+    "Single source for emergency and self-harm phrases, read by emergency.py.",
     "Every entry is a Python regular expression matched on lowercased, NFKC-normalised text",
     "with straight apostrophes, between word boundaries. A keyword heuristic, not a",
     "validated clinical assessment. English only."
