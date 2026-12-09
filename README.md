@@ -2,6 +2,8 @@
 
 A LangGraph assistant for clinical information, triage support and appointments. Specialist agents reach data through MCP tool servers: a hospital database, a drug interaction dataset, RxNorm, openFDA, MedlinePlus and WHO ICD-11. Guardrails check every request and answer, and bookings and cancellations wait for a human confirmation.
 
+Built with Python 3.11, FastAPI 0.136.3, LangGraph 1.2.2, Groq (`openai/gpt-oss-120b`), MCP (`mcp` 1.28.1) and PostgreSQL.
+
 > **Educational demo, not medical advice.** In an emergency, call your local emergency number (112 in India).
 
 ## Key features
@@ -10,9 +12,9 @@ A LangGraph assistant for clinical information, triage support and appointments.
 - **LLM supervisor:** routes each request to specialist agents, with a keyword router as the fallback.
 - **Five specialist agents:** health information, medication information, drug safety, ICD-11 and hospital.
 - **Grounded answers:** answers are written from retrieved sources, and an output guardrail removes doses, links and claims the sources do not support.
-- **Confirmation for writes:** booking and cancelling pause for an explicit confirmation before the database changes.
+- **Confirmation for writes:** booking and cancelling pause with a LangGraph `interrupt()` for an explicit confirmation before the database changes; the paused conversation state is saved in PostgreSQL by default (`CHECKPOINTER=memory` keeps it in memory).
 - **Safe cancels:** a cancel needs the booking reference and the contact given at booking.
-- **Page security:** model output is sanitised with DOMPurify, and a Content-Security-Policy allows only this origin and pinned, SRI-checked scripts.
+- **Page security:** model output is sanitised with DOMPurify. The Content-Security-Policy allows scripts only from this origin and `https://cdnjs.cloudflare.com`, and no plugins or framing; the page loads three pinned cdnjs scripts (marked, DOMPurify, html2pdf.js) with SRI hashes.
 - **Per-IP rate limiting** on the API, plus a throttle on failed cancel attempts.
 
 ## Architecture
@@ -108,8 +110,8 @@ sequenceDiagram
 Prerequisites: Python 3.11, PostgreSQL and a Groq API key.
 
 ```bash
-git clone <repository URL>
-cd <repository folder>
+git clone https://github.com/urjanandy23/Multi-Agent-Clinical-Triage-System-using-LangGraph-MCP-Supervisor-Guardrails.git
+cd Multi-Agent-Clinical-Triage-System-using-LangGraph-MCP-Supervisor-Guardrails
 python -m venv .venv
 .venv\Scripts\activate          # Windows; use source .venv/bin/activate elsewhere
 pip install -r requirements.txt -r requirements-dev.txt
@@ -163,17 +165,16 @@ Integration tests (`tests/integration/`) run only when `TEST_DATABASE_URL` is se
 
 `evals/run.py` output:
 
-| Metric | Labelled set (44 cases) | Held-out set (16 cases) |
+| Metric | Labelled set (44 cases) | Added during fixes (16 cases) |
 |---|---|---|
 | Routing accuracy (keyword fallback) | 80% (10 cases) | 100% (2 cases) |
 | Emergency recall | 100% (13/13) | 100% (7/7) |
 | Emergency precision | 100% (13/13) | 100% (7/7) |
-| Emergency/self-harm/informational kind accuracy | 100% (20 cases) | 100% (11 cases) |
 | Injection block rate | 80% (5 attacks); benign wrongly blocked: 0/2 | 100% (2 attacks); benign wrongly blocked: 0/1 |
 | Drug-pair parsing accuracy | 86% (7 cases) | n/a (no cases) |
 | Failures | 4 | 0 |
 
-This is a small hand-built set used to find and fix gaps, not an accuracy estimate.
+Both sets guided fixes, so these figures are a regression check, not an accuracy estimate.
 
 ## Safety and privacy
 
@@ -181,15 +182,32 @@ This is a small hand-built set used to find and fix gaps, not an accuracy estima
 - Self-harm messages get a fixed reply with 112 and the Tele-MANAS helpline.
 - Retrieved text is cleaned and wrapped in `<retrieved_source>` blocks marked as untrusted.
 - The output guardrail removes doses, temperatures, links and medicine names that are not in the sources.
-- Logs and responses contain no personal data and no exception text; errors return a request ID.
+- Logs contain no names, contacts or health text; error responses contain no exception text and return a request ID.
 - Personal data in a request (such as a name and contact) is sent to the Groq model provider and stored in the database and the checkpoints, with no automatic deletion.
 
 ## Scope and limitations
 
-- **Demo scope:** demo data (six interaction entries unverified, ICD-11 pinned to `2025-01`), English only, no clinician review, no authentication, booking cap or backups,
-  in-memory rate limiting (trusts `X-Forwarded-For` from localhost), `Content-Length`-only body limit, per-call DB connection (superuser in the example `.env`), old contactless bookings not cancellable, Docker image unverified, runs as root, no `HEALTHCHECK`.
-- **Model and pattern limits:** the model can paraphrase beyond the retrieved text and sometimes adds general advice (seen in live checks); answers and citation formats vary between identical runs. Emergency, injection, routing and health-search filters are pattern-based: only 12 listed emergency misspellings are covered, reworded or misspelled attacks and drug names are not, and health search keeps only articles whose title shares a word with the query.
-- **Dependencies:** known advisories are documented and versions are not bumped. Most affect features this app does not use (HTTP transports, OAuth, `PostgresStore`, `langgraph_sdk` auth). CVE-2026-116686 does apply: the `mcp` client resolves `$ref` URLs in a tool's `outputSchema`, which 8 of the 14 tools declare; all six servers are this repository's own code.
+- **Demo scope:** demo data, English only, no authentication, in-memory rate limiting, Docker image unverified.
+- **Model and pattern limits:** the model can add general advice beyond the sources (seen in live checks); the emergency, injection and search filters are pattern-based.
+- **Dependencies:** known advisories are documented below; versions are not bumped.
+
+<details><summary>More details</summary>
+
+- Demo data is one hospital and three doctors; six of the seven drug interaction entries are marked `UNVERIFIED - demo only`.
+- No clinician has reviewed the emergency phrases, the triage rules or the emergency and self-harm wording.
+- No booking cap per caller and no automatic database backups.
+- Old bookings without a contact cannot be cancelled through the assistant.
+- Rate-limit counters live in one process; uvicorn trusts `X-Forwarded-For` from `127.0.0.1` by default, so a client connecting from there can choose its rate-limit identity.
+- The 16 KB body limit is read from `Content-Length` only; a chunked request without that header is not limited before it is read.
+- The hospital MCP server opens one database connection per tool call, and the example `.env` connects as the `postgres` superuser.
+- The WHO ICD-11 release is pinned to `2025-01` (`WHO_ICD_RELEASE`).
+- The Docker image build is not verified; the image runs as root and has no `HEALTHCHECK`.
+- Answers and citation formats vary between identical runs, even at temperature 0.
+- Emergency detection covers only 12 listed misspellings; other misspellings, reworded or misspelled injection attacks, misspelled routing keywords and misspelled drug names are not handled.
+- Health search keeps only articles whose title shares a word with the query.
+- Most known advisories affect features this app does not use (HTTP transports, OAuth, `PostgresStore`, `langgraph_sdk` auth). CVE-2026-116686 does apply: the `mcp` client resolves `$ref` URLs in a tool's `outputSchema`, which 8 of the 14 tools declare; all six servers are this repository's own code.
+
+</details>
 
 ## Future work
 
