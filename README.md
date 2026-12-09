@@ -19,98 +19,67 @@ A LangGraph assistant for clinical information, triage support and appointments.
 
 ```mermaid
 flowchart LR
-    UI["Browser UI<br/>templates/index.html, static/script.js"] -->|POST /api/clinical| API["FastAPI<br/>app.py"]
-    API --> G["LangGraph graph<br/>backend.py, prompts.py"]
-    G -->|LLM calls| GROQ["Groq<br/>openai/gpt-oss-120b"]
-    G -->|stdio, mcp_client.py| MCP
-
-    subgraph MCP["MCP servers"]
-        H["hospital_db_mcp.py"]
-        D["drug_safety_mcp.py"]
-        R["rxnorm_mcp_server.py"]
-        F["openfda_mcp_server.py"]
-        M["medlineplus_mcp_server.py"]
-        W["who_icd_mcp_server.py"]
-    end
-
-    H --> PG[("PostgreSQL<br/>hospital data, checkpoints")]
-    G -->|checkpoints| PG
-    D --> J[("data/drug_interactions.json")]
-    R --> RX["RxNav API"]
-    F --> FDA["openFDA API"]
-    M --> ML["MedlinePlus APIs"]
-    W --> WHO["WHO ICD-11 API"]
+    UI["Browser UI"] --> API["FastAPI app"]
+    API --> AG["LangGraph agents"]
+    AG --> LLM["Groq LLM"]
+    AG --> MCP["MCP servers<br/>hospital DB, drug safety, RxNorm,<br/>openFDA, MedlinePlus, WHO ICD-11"]
+    MCP --> EXT["External APIs<br/>WHO ICD-11, openFDA,<br/>RxNorm, MedlinePlus"]
+    MCP -->|hospital data| PG[("PostgreSQL")]
+    AG -->|conversation state| PG
 ```
 
-Checkpoints go to PostgreSQL by default (`CHECKPOINTER=postgres`), or stay in memory with `CHECKPOINTER=memory`.
+- The browser sends each message to the FastAPI app, which runs the LangGraph agents.
+- The agents call the Groq LLM (large language model) and reach data only through six MCP (Model Context Protocol) tool servers.
+- PostgreSQL holds the hospital data and the saved conversation state; the drug safety server reads a local file.
 
 ## Workflow
 
-Generated from the compiled graph with `graph.get_graph().draw_mermaid()`:
+Simplified from the compiled graph (`build_graph().get_graph()` in `backend.py`):
 
 ```mermaid
----
-config:
-  flowchart:
-    curve: linear
----
-graph TD;
-	__start__([<p>__start__</p>]):::first
-	input_guardrail(input_guardrail)
-	triage_classifier(triage_classifier)
-	supervisor(supervisor)
-	specialist_orchestrator(specialist_orchestrator)
-	final_response(final_response)
-	output_guardrail(output_guardrail)
-	appointment_action(appointment_action)
-	__end__([<p>__end__</p>]):::last
-	__start__ --> input_guardrail;
-	final_response --> output_guardrail;
-	input_guardrail -. &nbsp;end&nbsp; .-> __end__;
-	input_guardrail -. &nbsp;triage&nbsp; .-> triage_classifier;
-	output_guardrail -. &nbsp;end&nbsp; .-> __end__;
-	output_guardrail -.-> appointment_action;
-	specialist_orchestrator --> final_response;
-	supervisor --> specialist_orchestrator;
-	triage_classifier -. &nbsp;end&nbsp; .-> __end__;
-	triage_classifier -.-> supervisor;
-	appointment_action --> __end__;
-	classDef default fill:#f2f0ff,line-height:1.2
-	classDef first fill-opacity:0
-	classDef last fill:#bfb6fc
+flowchart TD
+    S([User message]) --> IG[Input guardrail]
+    IG -->|blocked| E([Reply])
+    IG --> TC[Urgency triage]
+    TC -->|"emergency or self-harm:<br/>fixed reply, no model call"| E
+    TC --> SV["Supervisor<br/>LLM router, keyword fallback"]
+    SV --> SA["Specialist agents<br/>run in parallel"]
+    SA --> FA[Final answer]
+    FA --> OG[Output guardrail]
+    OG -->|"booking or cancel staged"| AA[Appointment action]
+    OG -->|otherwise| E
+    AA --> HC{{"Human confirmation"}}
+    HC --> E
 ```
 
-- `input_guardrail` checks length, emergencies, self-harm, prompt injection and harmful requests. Blocked, emergency and self-harm messages end here with a fixed reply.
-- `triage_classifier` assigns an urgency level. An emergency ends here without an LLM call.
-- `supervisor` picks the specialist agents, and `specialist_orchestrator` runs them concurrently.
-- `final_response` writes the answer from the retrieved sources, and `output_guardrail` checks it.
-- `appointment_action` runs only when a booking or cancel is staged. It pauses with `interrupt()` until the user confirms.
+- The guardrail and triage steps stop blocked, emergency and self-harm messages before any specialist runs.
+- The supervisor picks specialist agents; the final answer is written from what they retrieved, then checked.
+- A booking or cancel waits inside the appointment action until the user confirms; only then is the database changed.
 
 ## Booking and cancel flow
 
 ```mermaid
 sequenceDiagram
     actor U as User
-    participant A as app.py
-    participant G as LangGraph graph
-    participant H as hospital_db_mcp.py
-    participant DB as PostgreSQL
+    participant A as App
+    participant G as Guardrails
+    participant AA as Appointment action
+    participant DB as Database
 
-    U->>A: Book / cancel message
-    A->>G: New turn on thread_id
-    G->>G: input_guardrail checks the message
-    G->>H: Look up doctor and slot, or the booking
-    H->>DB: Read
-    G->>G: Stage action with action_id and expiry
-    G-->>U: interrupt(): confirmation card with the summary
-    U->>A: Confirm (same thread_id, action_id)
-    A->>G: Resume the interrupt
-    G->>H: book_appointment / cancel_appointment
-    H->>DB: Write
-    G-->>U: Reply with booking reference, doctor, time, status
-    Note over G: After PENDING_ACTION_TTL_SECONDS the action expires and nothing is written.
-    Note over A: A confirmation on another thread_id finds no pending action, so nothing is written.
+    U->>A: Book or cancel request
+    A->>G: Check the message
+    A->>DB: Check the slot or the booking
+    A->>AA: Stage the action (action ID, expiry)
+    AA-->>U: Confirmation card
+    U->>A: Confirm (same conversation, same action ID)
+    A->>AA: Continue the staged action
+    AA->>DB: Book or cancel
+    AA-->>U: Reply with the booking reference
+    Note over AA,DB: Expired, or confirmed from another conversation: nothing is booked.
 ```
+
+- Each staged action gets a random action ID and expires after `PENDING_ACTION_TTL_SECONDS`.
+- The confirmation is accepted only in the same conversation (`thread_id`) and for the same action ID.
 
 ## Data sources
 
@@ -136,7 +105,7 @@ sequenceDiagram
 
 ## Quick start
 
-Prerequisites: Python 3.11, PostgreSQL, a Groq API key, and WHO ICD-11 API credentials.
+Prerequisites: Python 3.11, PostgreSQL and a Groq API key.
 
 ```bash
 git clone <repository URL>
@@ -144,12 +113,14 @@ cd <repository folder>
 python -m venv .venv
 .venv\Scripts\activate          # Windows; use source .venv/bin/activate elsewhere
 pip install -r requirements.txt -r requirements-dev.txt
-copy .env.example .env          # cp elsewhere; then fill in GROQ_API_KEY, DATABASE_URL and the WHO_ICD_* values
+copy .env.example .env          # cp elsewhere; then fill in the keys listed below
 createdb -U postgres hospital_db
 psql "<your DATABASE_URL>" -f database_schema.sql
 python seed_db.py
 python app.py
 ```
+
+`.env` keys: `GROQ_API_KEY`, `DATABASE_URL`, and optionally `OPENFDA_API_KEY` and the WHO ICD keys (`WHO_ICD_CLIENT_ID`, `WHO_ICD_CLIENT_SECRET`, `WHO_ICD_RELEASE`).
 
 Open http://127.0.0.1:8000/. The health check is at `/health`.
 
@@ -199,7 +170,7 @@ Integration tests (`tests/integration/`) run only when `TEST_DATABASE_URL` is se
 | Emergency precision | 100% (13/13) | 100% (7/7) |
 | Emergency/self-harm/informational kind accuracy | 100% (20 cases) | 100% (11 cases) |
 | Injection block rate | 80% (5 attacks); benign wrongly blocked: 0/2 | 100% (2 attacks); benign wrongly blocked: 0/1 |
-| Drug-pair parsing accuracy | 86% (7 cases) | 0% (0 cases) |
+| Drug-pair parsing accuracy | 86% (7 cases) | n/a (no cases) |
 | Failures | 4 | 0 |
 
 This is a small hand-built set used to find and fix gaps, not an accuracy estimate.
@@ -215,7 +186,8 @@ This is a small hand-built set used to find and fix gaps, not an accuracy estima
 
 ## Scope and limitations
 
-- **Demo scope:** demo data (one hospital, three doctors), six of seven interaction entries marked unverified, English only, no clinician review, no user accounts, authentication or per-caller booking cap, in-memory per-process rate limiting (`X-Forwarded-For` trusted from `127.0.0.1`), the 16 KB body limit read from `Content-Length` only, one database connection per tool call (the example `.env` connects as the `postgres` superuser), no backups, old bookings without a contact cannot be cancelled, the ICD-11 release pinned to `2025-01`, and a Docker image that is not verified and runs as root without a `HEALTHCHECK`.
+- **Demo scope:** demo data (six interaction entries unverified, ICD-11 pinned to `2025-01`), English only, no clinician review, no authentication, booking cap or backups,
+  in-memory rate limiting (trusts `X-Forwarded-For` from localhost), `Content-Length`-only body limit, per-call DB connection (superuser in the example `.env`), old contactless bookings not cancellable, Docker image unverified, runs as root, no `HEALTHCHECK`.
 - **Model and pattern limits:** the model can paraphrase beyond the retrieved text and sometimes adds general advice (seen in live checks); answers and citation formats vary between identical runs. Emergency, injection, routing and health-search filters are pattern-based: only 12 listed emergency misspellings are covered, reworded or misspelled attacks and drug names are not, and health search keeps only articles whose title shares a word with the query.
 - **Dependencies:** known advisories are documented and versions are not bumped. Most affect features this app does not use (HTTP transports, OAuth, `PostgresStore`, `langgraph_sdk` auth). CVE-2026-116686 does apply: the `mcp` client resolves `$ref` URLs in a tool's `outputSchema`, which 8 of the 14 tools declare; all six servers are this repository's own code.
 
