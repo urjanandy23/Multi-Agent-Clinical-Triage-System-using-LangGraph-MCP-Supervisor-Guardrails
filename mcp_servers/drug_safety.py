@@ -8,7 +8,7 @@ from mcp.server.fastmcp import FastMCP
 from safe_logging import configure_logging
 
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parents[1]
 
 DATA_FILE = BASE_DIR / "data" / "drug_interactions.json"
 

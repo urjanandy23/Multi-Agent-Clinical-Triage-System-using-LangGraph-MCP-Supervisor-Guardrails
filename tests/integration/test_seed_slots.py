@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 import psycopg
 import pytest
 
-import hospital_db_mcp
+from mcp_servers import hospital_db
 
 pytestmark = pytest.mark.integration
 
@@ -19,7 +19,7 @@ def next_monday() -> date:
 def test_p0_7_no_duplicate_or_break_slots(empty_database, monkeypatch,
                                           seed_database):
     seed_database(empty_database)
-    monkeypatch.setattr(hospital_db_mcp, "DATABASE_URL", empty_database)
+    monkeypatch.setattr(hospital_db, "DATABASE_URL", empty_database)
 
     with psycopg.connect(empty_database) as conn:
         doctor_ids = [
@@ -33,7 +33,7 @@ def test_p0_7_no_duplicate_or_break_slots(empty_database, monkeypatch,
 
     for doctor_id in doctor_ids:
         result = json.loads(
-            hospital_db_mcp.find_available_slots(doctor_id, monday)
+            hospital_db.find_available_slots(doctor_id, monday)
         )
         slots = result["available_slots"]
 
@@ -103,9 +103,9 @@ class SkipBookedCheckCursor(psycopg.Cursor):
 def test_partial_unique_index_refuses_double_booking(
         empty_database, seed_database, monkeypatch):
     seed_database(empty_database)
-    monkeypatch.setattr(hospital_db_mcp, "DATABASE_URL", empty_database)
+    monkeypatch.setattr(hospital_db, "DATABASE_URL", empty_database)
     monkeypatch.setattr(
-        hospital_db_mcp, "get_connection",
+        hospital_db, "get_connection",
         lambda: psycopg.connect(empty_database,
                                 cursor_factory=SkipBookedCheckCursor),
     )
@@ -117,9 +117,9 @@ def test_partial_unique_index_refuses_double_booking(
 
     slot = f"{next_monday().isoformat()}T10:00:00+05:30"
 
-    first = json.loads(hospital_db_mcp.book_appointment(
+    first = json.loads(hospital_db.book_appointment(
         doctor_id, "Index Patient", slot, "9876543210"))
-    second = json.loads(hospital_db_mcp.book_appointment(
+    second = json.loads(hospital_db.book_appointment(
         doctor_id, "Index Patient", slot, "9876543211"))
 
     assert first["status"] == "booked"
@@ -129,6 +129,6 @@ def test_partial_unique_index_refuses_double_booking(
     with psycopg.connect(empty_database) as conn:
         conn.execute("UPDATE appointments SET status = 'cancelled'")
 
-    third = json.loads(hospital_db_mcp.book_appointment(
+    third = json.loads(hospital_db.book_appointment(
         doctor_id, "Index Patient", slot, "9876543210"))
     assert third["status"] == "booked"

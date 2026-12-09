@@ -22,7 +22,7 @@ import pytest
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
 import backend
-import hospital_db_mcp
+from mcp_servers import hospital_db
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -46,7 +46,8 @@ async def real_hospital_db(empty_database, seed_database, clean_checkpoints,
         "hospital_db": {
             "transport": "stdio",
             "command": sys.executable,
-            "args": [str(PROJECT_ROOT / "hospital_db_mcp.py")],
+            "args": ["-m", "mcp_servers.hospital_db"],
+            "cwd": str(PROJECT_ROOT),
             "env": env,
         },
     })
@@ -95,8 +96,8 @@ async def test_booking_flow_end_to_end(real_hospital_db, postgres_graph,
     doctor_id, doctor_name = pick_doctor(database_url)
     day = next_monday().isoformat()
 
-    monkeypatch.setattr(hospital_db_mcp, "DATABASE_URL", database_url)
-    free = json.loads(hospital_db_mcp.find_available_slots(doctor_id, day))
+    monkeypatch.setattr(hospital_db, "DATABASE_URL", database_url)
+    free = json.loads(hospital_db.find_available_slots(doctor_id, day))
     times = sorted({
         datetime.fromisoformat(s).strftime("%H:%M")
         for s in free["available_slots"]
@@ -233,17 +234,17 @@ def test_cancel_tool_checks_reference_and_contact(empty_database,
     """At the MCP tool: reference plus matching contact, no PII out."""
 
     seed_database(empty_database)
-    monkeypatch.setattr(hospital_db_mcp, "DATABASE_URL", empty_database)
+    monkeypatch.setattr(hospital_db, "DATABASE_URL", empty_database)
     doctor_id = rows(empty_database,
                      "SELECT id FROM doctors ORDER BY id LIMIT 1")[0][0]
     slot = f"{next_monday().isoformat()}T09:30:00+05:30"
 
-    refused = json.loads(hospital_db_mcp.book_appointment(
+    refused = json.loads(hospital_db.book_appointment(
         doctor_id, "Tool Patient", slot, ""
     ))
     assert "contact" in refused["error"].lower()
 
-    booked = json.loads(hospital_db_mcp.book_appointment(
+    booked = json.loads(hospital_db.book_appointment(
         doctor_id, "Tool Patient", slot, "Tool.Patient@Example.TEST"
     ))
     reference = booked["booking_reference"]
@@ -258,7 +259,7 @@ def test_cancel_tool_checks_reference_and_contact(empty_database,
     assert stored_contact == "tool.patient@example.test"
 
     def cancel(ref, contact):
-        return json.loads(hospital_db_mcp.cancel_appointment(ref, contact))
+        return json.loads(hospital_db.cancel_appointment(ref, contact))
 
     no_match = {"error": "No active appointment matches that booking "
                          "reference and contact."}
@@ -267,7 +268,7 @@ def test_cancel_tool_checks_reference_and_contact(empty_database,
     assert cancel(reference, "someone.else@example.test") == no_match
     assert cancel(str(appointment_id), "tool.patient@example.test") == no_match
     assert cancel("", "tool.patient@example.test") == no_match
-    assert json.loads(hospital_db_mcp.get_appointment(
+    assert json.loads(hospital_db.get_appointment(
         str(appointment_id), "tool.patient@example.test"
     )) == no_match
     assert rows(empty_database, "SELECT status FROM appointments")[0][0] == (

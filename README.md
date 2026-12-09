@@ -87,12 +87,12 @@ sequenceDiagram
 
 | Source | Provides | Server and tools |
 |---|---|---|
-| PostgreSQL (demo data) | Hospitals, doctors, slots, appointments | `hospital_db_mcp.py`: `search_hospitals`, `search_doctors`, `find_available_slots`, `book_appointment`, `cancel_appointment`, `get_appointment` |
-| Local dataset | Drug interaction pairs (`data/drug_interactions.json`) | `drug_safety_mcp.py`: `check_drug_interaction` |
-| RxNorm (RxNav) | Drug names and ingredients | `rxnorm_mcp_server.py`: `get_rxnorm_drug_details` |
-| openFDA | Drug label sections, including warnings | `openfda_mcp_server.py`: `search_fda_drug_labels` |
-| MedlinePlus | Health topics and drug pages | `medlineplus_mcp_server.py`: `search_health_topics`, `get_medlineplus_drug_information`, `get_medlineplus_drug_details` |
-| WHO ICD-11 | Disease codes and descriptions | `who_icd_mcp_server.py`: `search_icd11`, `get_icd11_code_info`, `get_icd11_entity` |
+| PostgreSQL (demo data) | Hospitals, doctors, slots, appointments | `mcp_servers/hospital_db.py`: `search_hospitals`, `search_doctors`, `find_available_slots`, `book_appointment`, `cancel_appointment`, `get_appointment` |
+| Local dataset | Drug interaction pairs (`data/drug_interactions.json`) | `mcp_servers/drug_safety.py`: `check_drug_interaction` |
+| RxNorm (RxNav) | Drug names and ingredients | `mcp_servers/rxnorm.py`: `get_rxnorm_drug_details` |
+| openFDA | Drug label sections, including warnings | `mcp_servers/openfda.py`: `search_fda_drug_labels` |
+| MedlinePlus | Health topics and drug pages | `mcp_servers/medlineplus.py`: `search_health_topics`, `get_medlineplus_drug_information`, `get_medlineplus_drug_details` |
+| WHO ICD-11 | Disease codes and descriptions | `mcp_servers/who_icd.py`: `search_icd11`, `get_icd11_code_info`, `get_icd11_entity` |
 
 ## Example questions
 
@@ -136,12 +136,7 @@ emergency.py               # Emergency and self-harm detection, fixed replies
 intent.py                  # Booking and cancel intent, booking references
 safe_logging.py            # Logging without exception messages
 mcp_client.py              # MCP client configuration for the six servers
-hospital_db_mcp.py         # MCP server: hospital database
-drug_safety_mcp.py         # MCP server: local interaction dataset
-rxnorm_mcp_server.py       # MCP server: RxNorm
-openfda_mcp_server.py      # MCP server: openFDA labels
-medlineplus_mcp_server.py  # MCP server: MedlinePlus
-who_icd_mcp_server.py      # MCP server: WHO ICD-11
+mcp_servers/               # Six MCP servers: hospital DB, drug safety, RxNorm, openFDA, MedlinePlus, WHO ICD-11
 seed_db.py                 # Demo hospital, doctors and availability
 database_schema.sql        # Tables and indexes
 data/                      # Drug interaction dataset, emergency and self-harm phrases

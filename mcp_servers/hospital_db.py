@@ -16,7 +16,7 @@ from safe_logging import configure_logging
 logger = logging.getLogger("hospital_db_mcp")
 
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parents[1]
 load_dotenv(BASE_DIR / ".env")
 
 DATABASE_URL = os.getenv("DATABASE_URL")

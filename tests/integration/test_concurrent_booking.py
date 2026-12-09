@@ -17,7 +17,7 @@ from datetime import date, timedelta
 import psycopg
 import pytest
 
-import hospital_db_mcp
+from mcp_servers import hospital_db
 
 pytestmark = pytest.mark.integration
 
@@ -39,9 +39,9 @@ def next_monday() -> date:
 def test_ten_concurrent_bookings_one_succeeds(empty_database, seed_database,
                                              monkeypatch):
     seed_database(empty_database)
-    monkeypatch.setattr(hospital_db_mcp, "DATABASE_URL", empty_database)
+    monkeypatch.setattr(hospital_db, "DATABASE_URL", empty_database)
     monkeypatch.setattr(
-        hospital_db_mcp,
+        hospital_db,
         "get_connection",
         lambda: psycopg.connect(empty_database, cursor_factory=SlowCursor),
     )
@@ -57,7 +57,7 @@ def test_ten_concurrent_bookings_one_succeeds(empty_database, seed_database,
 
     def attempt(index):
         barrier.wait()
-        results[index] = json.loads(hospital_db_mcp.book_appointment(
+        results[index] = json.loads(hospital_db.book_appointment(
             doctor_id, f"Concurrent Patient {index}", slot, "9876543210"
         ))
 
