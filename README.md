@@ -129,21 +129,30 @@ Open http://127.0.0.1:8000/. The health check is at `/health`.
 ## Project structure
 
 ```text
-app.py                     # FastAPI app: page, /api/clinical, /health, rate limits, security headers
-clinical/                  # LangGraph graph, nodes, specialist agents, guardrails
-prompts.py                 # Prompt for the final answer
-emergency.py               # Emergency and self-harm detection, fixed replies
-intent.py                  # Booking and cancel intent, booking references
-safe_logging.py            # Logging without exception messages
-mcp_client.py              # MCP client configuration for the six servers
-mcp_servers/               # Six MCP servers: hospital DB, drug safety, RxNorm, openFDA, MedlinePlus, WHO ICD-11
-seed_db.py                 # Demo hospital, doctors and availability
-database_schema.sql        # Tables and indexes
-data/                      # Drug interaction dataset, emergency and self-harm phrases
+app.py                     # FastAPI app: page, /api/clinical, /health, rate limits, headers
+mcp_client.py              # Groq client and MCP server launch settings
+clinical/                  # LangGraph workflow
+  core.py                  # Logging, LLM runtime, shared state, MCP calls
+  guardrails.py            # Input checks and input_guardrail
+  triage.py                # Urgency triage
+  router.py                # Keyword and LLM router, supervisor
+  specialists.py           # Drug safety, medication, health and ICD agents
+  appointments.py          # Booking, cancelling and confirmation
+  answer.py                # Final answer and output guardrail
+  graph.py                 # build_graph and run_clinical_agent
+mcp_servers/               # Six MCP servers: hospital_db, drug_safety, rxnorm, openfda, medlineplus, who_icd
+emergency.py, intent.py    # Emergency detection and booking intent
+prompts.py, safe_logging.py  # Final-answer prompt and safe logging
+data/                      # Drug interactions, emergency and self-harm phrases
+database_schema.sql, seed_db.py  # Tables and demo data
 templates/, static/        # Web page, script and styles
+tests/                     # unit/, regression/, integration/ (needs TEST_DATABASE_URL)
 evals/run.py               # Offline evaluation
-tests/                     # Unit, regression and integration tests
-Dockerfile                 # Container image
+requirements.txt, requirements-dev.txt  # Runtime and test dependencies
+pytest.ini, ruff.toml      # Test and lint settings
+.env.example               # Settings template
+Dockerfile, .dockerignore  # Container image
+.gitignore, LICENSE        # Git ignore rules and MIT licence
 ```
 
 ## Testing and evaluation
