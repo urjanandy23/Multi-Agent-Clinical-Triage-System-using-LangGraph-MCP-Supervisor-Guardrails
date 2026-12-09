@@ -1,3 +1,5 @@
+"""Urgency rules and LLM triage: triage_classifier and route_after_triage."""
+
 import re
 from typing import Literal, TypedDict
 

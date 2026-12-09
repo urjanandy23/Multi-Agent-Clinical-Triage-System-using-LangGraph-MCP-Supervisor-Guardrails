@@ -1,3 +1,5 @@
+"""Booking and cancel staging, slots, hospital_agent, confirmation replies and appointment_action."""
+
 import os
 import re
 import time

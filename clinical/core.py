@@ -1,3 +1,5 @@
+"""Logging and audit, request context, LLM runtime, shared state and MCP call helpers."""
+
 import asyncio
 import contextvars
 import json
