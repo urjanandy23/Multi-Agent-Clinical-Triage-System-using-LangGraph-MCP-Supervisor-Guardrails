@@ -144,8 +144,7 @@ medlineplus_mcp_server.py  # MCP server: MedlinePlus
 who_icd_mcp_server.py      # MCP server: WHO ICD-11
 seed_db.py                 # Demo hospital, doctors and availability
 database_schema.sql        # Tables and indexes
-data/                      # Drug interaction dataset
-guardrails/                # Emergency and self-harm phrases
+data/                      # Drug interaction dataset, emergency and self-harm phrases
 templates/, static/        # Web page, script and styles
 evals/run.py               # Offline evaluation
 tests/                     # Unit, regression and integration tests

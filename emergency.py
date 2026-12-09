@@ -1,7 +1,7 @@
 """Shared emergency and self-harm check.
 
 The single source used by the input guardrail, the triage rules and the
-router. Phrase lists live in guardrails/emergency_terms.json.
+router. Phrase lists live in data/emergency_terms.json.
 
 This is a keyword heuristic, not a validated clinical assessment. When a
 red flag is mentioned and the message is not clearly a question about the
@@ -15,7 +15,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-TERMS_PATH = Path(__file__).resolve().parent / "guardrails" / "emergency_terms.json"
+TERMS_PATH = Path(__file__).resolve().parent / "data" / "emergency_terms.json"
 
 _TERMS = json.loads(TERMS_PATH.read_text(encoding="utf-8"))
 
