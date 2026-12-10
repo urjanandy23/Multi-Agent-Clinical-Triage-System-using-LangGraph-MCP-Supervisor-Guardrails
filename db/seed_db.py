@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 from clinical.intent import new_booking_reference
 
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parents[1]
 
 load_dotenv(BASE_DIR / ".env", override=True)
 

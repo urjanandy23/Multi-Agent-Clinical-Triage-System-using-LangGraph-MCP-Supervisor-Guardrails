@@ -51,7 +51,7 @@ PROJECT_ROOT = __import__("pathlib").Path(__file__).resolve().parents[2]
 
 
 def test_schema_has_no_demo_data():
-    schema = (PROJECT_ROOT / "database_schema.sql").read_text(encoding="utf-8")
+    schema = (PROJECT_ROOT / "db" / "database_schema.sql").read_text(encoding="utf-8")
 
     assert "INSERT INTO" not in schema.upper()
 
@@ -83,7 +83,7 @@ def test_seeding_twice_is_idempotent_and_removes_stray_windows(
             (doctor_id,),
         )
 
-    import seed_db
+    from db import seed_db
     seed_db.main()
 
     assert counts(empty_database) == first

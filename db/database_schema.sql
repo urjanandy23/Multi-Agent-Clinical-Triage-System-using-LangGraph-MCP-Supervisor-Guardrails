@@ -78,4 +78,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_one_booking_per_slot
     ON appointments(doctor_id, appointment_at)
     WHERE status = 'booked';
 
--- Demo data is not kept here: run seed_db.py after this file.
+-- Demo data is not kept here: run python -m db.seed_db after this file.

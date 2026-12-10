@@ -117,8 +117,8 @@ python -m venv .venv
 pip install -r requirements.txt -r requirements-dev.txt
 copy .env.example .env          # cp elsewhere; then fill in the keys listed below
 createdb -U postgres hospital_db
-psql "<your DATABASE_URL>" -f database_schema.sql
-python seed_db.py
+psql "<your DATABASE_URL>" -f db/database_schema.sql
+python -m db.seed_db
 python app.py
 ```
 
@@ -144,7 +144,7 @@ clinical/                  # LangGraph workflow
   prompts.py, safe_logging.py  # Final-answer prompt and safe logging
 mcp_servers/               # Six MCP servers: hospital_db, drug_safety, rxnorm, openfda, medlineplus, who_icd
 data/                      # Drug interactions, emergency and self-harm phrases
-database_schema.sql, seed_db.py  # Tables and demo data
+db/                        # Tables (database_schema.sql) and demo data (seed_db.py)
 templates/, static/        # Web page, script and styles
 tests/                     # unit/, regression/, integration/ (needs TEST_DATABASE_URL)
 evals/run.py               # Offline evaluation

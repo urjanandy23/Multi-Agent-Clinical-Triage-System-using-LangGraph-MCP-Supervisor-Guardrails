@@ -68,13 +68,13 @@ def empty_database(test_database_url):
 
 
 def apply_schema_and_seed(database_url, monkeypatch):
-    schema = (PROJECT_ROOT / "database_schema.sql").read_text(encoding="utf-8")
+    schema = (PROJECT_ROOT / "db" / "database_schema.sql").read_text(encoding="utf-8")
 
     with psycopg.connect(database_url, autocommit=True) as conn:
         conn.execute(schema)
 
     monkeypatch.setenv("DATABASE_URL", database_url)
-    import seed_db
+    from db import seed_db
 
     # seed_db loads .env with override=True at import; point it at the
     # disposable test database explicitly.
