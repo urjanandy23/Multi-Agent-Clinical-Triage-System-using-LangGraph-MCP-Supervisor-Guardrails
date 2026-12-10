@@ -149,7 +149,7 @@ templates/, static/        # Web page, script and styles
 tests/                     # unit/, regression/, integration/ (needs TEST_DATABASE_URL)
 evals/run.py               # Offline evaluation
 requirements.txt, requirements-dev.txt  # Runtime and test dependencies
-pytest.ini, ruff.toml      # Test and lint settings
+pyproject.toml             # Test and lint settings
 .env.example               # Settings template
 Dockerfile, .dockerignore  # Container image
 .gitignore, LICENSE        # Git ignore rules and MIT licence
