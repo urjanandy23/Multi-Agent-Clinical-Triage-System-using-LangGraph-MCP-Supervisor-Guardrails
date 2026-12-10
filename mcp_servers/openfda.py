@@ -7,7 +7,7 @@ import requests
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 
-from safe_logging import configure_logging, request_failure
+from clinical.safe_logging import configure_logging, request_failure
 
 logger = logging.getLogger("openfda_mcp")
 

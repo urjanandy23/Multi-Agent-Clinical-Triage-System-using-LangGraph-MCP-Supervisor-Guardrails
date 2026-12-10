@@ -5,7 +5,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from safe_logging import configure_logging
+from clinical.safe_logging import configure_logging
 
 
 BASE_DIR = Path(__file__).resolve().parents[1]

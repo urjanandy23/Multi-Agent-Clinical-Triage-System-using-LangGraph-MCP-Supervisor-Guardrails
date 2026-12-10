@@ -2,7 +2,7 @@
 
 import pytest
 
-from intent import (
+from clinical.intent import (
     BOOKING_REFERENCE_ALPHABET,
     appointment_help_text,
     detect_appointment_intent,

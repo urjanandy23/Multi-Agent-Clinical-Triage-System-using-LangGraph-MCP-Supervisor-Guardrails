@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from clinical import guardrails, router  # noqa: E402
-import emergency  # noqa: E402
+from clinical import emergency  # noqa: E402
 
 # (kind, text, expected)
 #   emergency: expected assess_emergency kind

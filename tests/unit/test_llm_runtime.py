@@ -297,7 +297,7 @@ import subprocess  # noqa: E402
 import sys  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-import mcp_client  # noqa: E402
+from clinical import mcp_client  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -307,9 +307,9 @@ def test_import_backend_needs_no_key_and_no_env_file():
     code = (
         # Act as if there were no .env file.
         "import dotenv; dotenv.load_dotenv = lambda *a, **k: False\n"
-        "import os, clinical.graph, mcp_client\n"
+        "import os, clinical.graph, clinical.mcp_client\n"
         "assert 'GROQ_API_KEY' not in os.environ\n"
-        "assert mcp_client._llm is None\n"
+        "assert clinical.mcp_client._llm is None\n"
         "print('ok')\n"
     )
     result = subprocess.run(

@@ -4,7 +4,7 @@ import re
 import unicodedata
 from typing import Any
 
-from emergency import (
+from clinical.emergency import (
     assess_emergency,
     emergency_number,
     emergency_reply,

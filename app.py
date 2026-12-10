@@ -19,9 +19,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field
 
 from clinical import core, graph
-from intent import detect_appointment_intent
-from mcp_client import MCP_SERVERS, get_clinical_server_tools
-from safe_logging import configure_logging
+from clinical.intent import detect_appointment_intent
+from clinical.mcp_client import MCP_SERVERS, get_clinical_server_tools
+from clinical.safe_logging import configure_logging
 
 logger = logging.getLogger("clinical.api")
 

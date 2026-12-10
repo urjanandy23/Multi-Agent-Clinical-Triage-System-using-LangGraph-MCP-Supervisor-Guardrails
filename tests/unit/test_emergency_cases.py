@@ -11,7 +11,7 @@ import json
 import pytest
 
 from clinical import guardrails, triage, answer as answer_module, graph
-import emergency
+from clinical import emergency
 
 # First-person / present-tense reports, ambiguous mentions and mixed
 # messages: all escalate.

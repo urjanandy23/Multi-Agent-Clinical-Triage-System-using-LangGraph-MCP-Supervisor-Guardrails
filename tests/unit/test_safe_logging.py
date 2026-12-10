@@ -6,7 +6,7 @@ import logging
 import pytest
 
 from clinical import graph
-import safe_logging
+from clinical import safe_logging
 
 PATIENT = "Test Patient"
 CONTACT = "98765 43210"

@@ -5,8 +5,8 @@ from typing import Literal, TypedDict
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from emergency import assess_emergency
-from intent import detect_appointment_intent, detect_write_intents
+from clinical.emergency import assess_emergency
+from clinical.intent import detect_appointment_intent, detect_write_intents
 from clinical.core import (
     ClinicalState,
     LLMUnavailable,

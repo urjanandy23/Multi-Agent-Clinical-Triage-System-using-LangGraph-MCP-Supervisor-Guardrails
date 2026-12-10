@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from intent import detect_write_intents
+from clinical.intent import detect_write_intents
 from clinical.core import (
     ClinicalState,
     LLMUnavailable,

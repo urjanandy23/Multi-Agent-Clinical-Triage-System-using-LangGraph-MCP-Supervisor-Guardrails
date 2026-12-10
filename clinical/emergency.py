@@ -15,7 +15,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-TERMS_PATH = Path(__file__).resolve().parent / "data" / "emergency_terms.json"
+TERMS_PATH = Path(__file__).resolve().parents[1] / "data" / "emergency_terms.json"
 
 _TERMS = json.loads(TERMS_PATH.read_text(encoding="utf-8"))
 

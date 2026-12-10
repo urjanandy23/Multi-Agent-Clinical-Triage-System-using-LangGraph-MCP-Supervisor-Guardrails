@@ -130,7 +130,6 @@ Open http://127.0.0.1:8000/. The health check is at `/health`.
 
 ```text
 app.py                     # FastAPI app: page, /api/clinical, /health, rate limits, headers
-mcp_client.py              # Groq client and MCP server launch settings
 clinical/                  # LangGraph workflow
   core.py                  # Logging, LLM runtime, shared state, MCP calls
   guardrails.py            # Input checks and input_guardrail
@@ -140,9 +139,10 @@ clinical/                  # LangGraph workflow
   appointments.py          # Booking, cancelling and confirmation
   answer.py                # Final answer and output guardrail
   graph.py                 # build_graph and run_clinical_agent
+  mcp_client.py            # Groq client and MCP server launch settings
+  emergency.py, intent.py  # Emergency detection and booking intent
+  prompts.py, safe_logging.py  # Final-answer prompt and safe logging
 mcp_servers/               # Six MCP servers: hospital_db, drug_safety, rxnorm, openfda, medlineplus, who_icd
-emergency.py, intent.py    # Emergency detection and booking intent
-prompts.py, safe_logging.py  # Final-answer prompt and safe logging
 data/                      # Drug interactions, emergency and self-harm phrases
 database_schema.sql, seed_db.py  # Tables and demo data
 templates/, static/        # Web page, script and styles

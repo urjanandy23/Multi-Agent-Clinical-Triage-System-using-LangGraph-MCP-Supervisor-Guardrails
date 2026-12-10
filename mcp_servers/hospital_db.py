@@ -10,8 +10,8 @@ import psycopg
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 
-from intent import is_booking_reference, new_booking_reference, normalize_contact
-from safe_logging import configure_logging
+from clinical.intent import is_booking_reference, new_booking_reference, normalize_contact
+from clinical.safe_logging import configure_logging
 
 logger = logging.getLogger("hospital_db_mcp")
 

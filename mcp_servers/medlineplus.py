@@ -7,7 +7,7 @@ import requests
 from html.parser import HTMLParser
 from mcp.server.fastmcp import FastMCP
 
-from safe_logging import configure_logging
+from clinical.safe_logging import configure_logging
 
 logger = logging.getLogger("medlineplus_mcp")
 

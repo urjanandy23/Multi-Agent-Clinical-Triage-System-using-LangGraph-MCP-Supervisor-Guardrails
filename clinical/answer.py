@@ -5,8 +5,8 @@ import re
 import unicodedata
 import html
 
-from emergency import emergency_warning_note
-from prompts import build_final_prompt
+from clinical.emergency import emergency_warning_note
+from clinical.prompts import build_final_prompt
 from clinical.core import (
     ClinicalState,
     LLMUnavailable,

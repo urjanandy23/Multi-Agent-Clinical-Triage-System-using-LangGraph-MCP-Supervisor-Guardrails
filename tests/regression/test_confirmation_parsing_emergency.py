@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pytest
 
 from clinical import router, appointments, specialists, graph
-import emergency
+from clinical import emergency
 
 
 def next_weekday(weekday: int) -> date:

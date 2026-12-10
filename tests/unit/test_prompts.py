@@ -3,7 +3,7 @@
 These tests check structure only.
 """
 
-import prompts
+from clinical import prompts
 
 
 def build(**overrides):

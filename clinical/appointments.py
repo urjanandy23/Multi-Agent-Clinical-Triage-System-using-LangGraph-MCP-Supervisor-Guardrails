@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
-from intent import (
+from clinical.intent import (
     EMAIL,
     appointment_help_text,
     detect_appointment_intent,

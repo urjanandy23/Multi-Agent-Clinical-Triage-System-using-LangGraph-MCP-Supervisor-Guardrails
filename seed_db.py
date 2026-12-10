@@ -23,7 +23,7 @@ from datetime import time
 import psycopg
 from dotenv import load_dotenv
 
-from intent import new_booking_reference
+from clinical.intent import new_booking_reference
 
 
 BASE_DIR = Path(__file__).resolve().parent

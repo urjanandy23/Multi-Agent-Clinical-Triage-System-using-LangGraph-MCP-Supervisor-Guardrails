@@ -11,7 +11,7 @@ from typing import Any, TypedDict
 
 import groq
 
-from mcp_client import get_clinical_tool, get_llm
+from clinical.mcp_client import get_clinical_tool, get_llm
 
 
 logger = logging.getLogger("clinical.backend")
