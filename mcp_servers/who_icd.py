@@ -122,7 +122,7 @@ def search_icd11(search_term: str):
         },
     )
 
-    if "error" in data:
+    if data.get("error"):
         return to_json(data)
 
     entities = data.get("destinationEntities", []) or []

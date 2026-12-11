@@ -203,3 +203,17 @@ def test_icd_code_info_checks_the_code_shape(monkeypatch):
     assert seen == [f"https://id.who.int/icd/release/11/"
                     f"{who_icd.RELEASE}/mms/codeinfo/5A11"]
     assert "error" in reply
+
+def test_icd_search_sends_a_compact_list_when_who_reports_no_error(
+        monkeypatch):
+    uri = "http://id.who.int/icd/release/11/2025-01/mms/761947693/unspecified"
+    monkeypatch.setattr(who_icd, "who_get", lambda url, params=None: {
+        "error": False, "errorMessage": None,
+        "destinationEntities": [{"id": uri, "theCode": "BA00.Z",
+                                 "title": "Essential hypertension",
+                                 "matchingPVs": [{"label": "x" * 5000}]}]})
+
+    reply = json.loads(who_icd.search_icd11("hypertension"))
+
+    assert reply["results"] == [{"id": uri, "title": "Essential hypertension",
+                                 "the_code": "BA00.Z", "url": uri}]
