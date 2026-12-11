@@ -124,7 +124,7 @@ python app.py
 
 `.env` keys: `GROQ_API_KEY`, `DATABASE_URL`, and optionally `OPENFDA_API_KEY` and the WHO ICD keys (`WHO_ICD_CLIENT_ID`, `WHO_ICD_CLIENT_SECRET`, `WHO_ICD_RELEASE`).
 
-Open http://127.0.0.1:8000/. The health check is at `/health`.
+After starting the app, open `http://127.0.0.1:8000/` in your browser. The health check is at `/health`.
 
 ## Project structure
 
