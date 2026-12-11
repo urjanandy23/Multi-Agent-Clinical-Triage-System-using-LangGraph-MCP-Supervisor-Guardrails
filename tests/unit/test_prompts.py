@@ -67,5 +67,6 @@ def test_citation_format_rule():
 
 def test_boxed_warning_first_rule():
     assert ("If the sources contain a boxed warning or a serious warning, "
-            "state it first, in the sources' own wording, without adding "
+            "begin the answer with it, before any list of side effects, "
+            "in the sources' own wording, without adding "
             "anything that is not in the sources.") in prompts.FINAL_RULES
