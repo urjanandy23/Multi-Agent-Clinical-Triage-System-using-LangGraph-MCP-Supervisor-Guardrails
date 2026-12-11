@@ -548,6 +548,7 @@ async def medication_information_agent(
                             )
 
                     for field_name, heading in [
+                        ("boxed_warning", "Boxed warning"),
                         ("warnings", "Warnings"),
                         (
                             "warnings_and_cautions",

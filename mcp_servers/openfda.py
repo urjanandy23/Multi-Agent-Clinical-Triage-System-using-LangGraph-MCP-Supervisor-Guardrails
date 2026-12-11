@@ -104,6 +104,7 @@ def search_fda_drug_labels(drug_name: str, limit: int = 5):
             "brand_name": fda.get("brand_name", []),
             "generic_name": fda.get("generic_name", []),
             "manufacturer": fda.get("manufacturer_name", []),
+            "boxed_warning": record.get("boxed_warning", [])[:3],
             "warnings": record.get("warnings", [])[:3],
             "warnings_and_cautions": (
                 record.get("warnings_and_cautions", [])[:3]

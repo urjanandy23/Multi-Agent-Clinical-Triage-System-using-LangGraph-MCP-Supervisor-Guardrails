@@ -360,3 +360,32 @@ async def test_fda_field_keeps_a_warning_just_past_1200_chars(fake_mcp):
         {"normalized_input": "Can I drink alcohol while taking metformin?"})
 
     assert "Alcohol is known to potentiate" in out["medication_info_result"]
+
+
+async def test_fda_boxed_warning_is_fetched_and_listed_first(fake_mcp,
+                                                             monkeypatch):
+    from types import SimpleNamespace
+    from mcp_servers import openfda
+
+    label = {"openfda": {"substance_name": ["LISINOPRIL"]},
+             "boxed_warning": ["BOXED_FETAL_TOXICITY"],
+             "warnings": ["w" * 1500] * 3,
+             "warnings_and_cautions": ["c" * 1500] * 3,
+             "adverse_reactions": ["a" * 1500] * 3}
+    payload = {"meta": {"results": {"total": 1}}, "results": [label]}
+    monkeypatch.setattr(openfda.requests, "get", lambda *a, **k:
+                        SimpleNamespace(status_code=200, json=lambda: payload,
+                                        raise_for_status=lambda: None))
+    fake_mcp.responses["get_rxnorm_drug_details"] = json.dumps({
+        "status": "verified",
+        "ingredients": [{"rxcui": "29046", "name": "lisinopril"}]})
+    fake_mcp.responses["search_fda_drug_labels"] = (
+        openfda.search_fda_drug_labels("lisinopril"))
+    fake_mcp.responses["get_medlineplus_drug_details"] = json.dumps({})
+
+    out = await specialists.medication_information_agent(
+        {"normalized_input": "What are the side effects of lisinopril?"})
+    block = answer_module.retrieved_sources_block(out)
+
+    assert "BOXED_FETAL_TOXICITY" in block
+    assert block.index("Boxed warning:") < block.index("Warnings:")
