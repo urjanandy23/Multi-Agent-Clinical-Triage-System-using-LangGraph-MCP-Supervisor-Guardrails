@@ -396,7 +396,8 @@ def keyword_fallback_router(text: str) -> list[str]:
             r"tell me about the medication)\b",
             normalized,
         )
-    )
+    ) or bool(re.search(r"\b(?:used for|before taking)\b", normalized)
+              and known_medicine_pattern().search(normalized))
 
     if interaction_requested:
         if "drug_safety_agent" not in selected:

@@ -300,3 +300,13 @@ async def test_unknown_icd_code_falls_back_to_search(fake_mcp):
 ])
 def test_doctor_name_drops_a_possessive(text, name):
     assert appointments.extract_doctor_name(text) == name
+
+@pytest.mark.parametrize("text, agent", [
+    ("What is paracetamol used for and what should I know before taking it?",
+     "medication_information_agent"),
+    ("What should I know before taking warfarin?",
+     "medication_information_agent"),
+    ("What is a nebuliser used for?", "health_information_agent"),
+])
+def test_fallback_sends_used_for_a_known_medicine_to_medication(text, agent):
+    assert router.keyword_fallback_router(text) == [agent]
