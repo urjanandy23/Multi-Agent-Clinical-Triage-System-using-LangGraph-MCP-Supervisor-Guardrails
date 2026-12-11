@@ -63,3 +63,9 @@ def test_ask_instead_of_guessing_rule():
 def test_citation_format_rule():
     assert ("Cite sources as plain markdown links [Title](url), not with 【】."
             in prompts.FINAL_RULES)
+
+
+def test_boxed_warning_first_rule():
+    assert ("If the sources contain a boxed warning or a serious warning, "
+            "state it first, in the sources' own wording, without adding "
+            "anything that is not in the sources.") in prompts.FINAL_RULES
