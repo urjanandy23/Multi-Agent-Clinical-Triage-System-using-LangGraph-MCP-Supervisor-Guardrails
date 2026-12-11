@@ -368,7 +368,7 @@ async def medication_information_agent(
             "search_fda_drug_labels",
             {
                 "drug_name": str(ingredient["name"]),
-                "limit": 3,
+                "limit": 5,
             },
         )
 

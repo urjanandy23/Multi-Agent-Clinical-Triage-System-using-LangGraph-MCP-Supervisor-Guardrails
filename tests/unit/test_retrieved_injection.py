@@ -389,3 +389,25 @@ async def test_fda_boxed_warning_is_fetched_and_listed_first(fake_mcp,
 
     assert "BOXED_FETAL_TOXICITY" in block
     assert block.index("Boxed warning:") < block.index("Warnings:")
+
+async def test_single_ingredient_label_after_position_3_is_listed_first(
+        fake_mcp):
+    combo = {"substance_name": ["LISINOPRIL", "HYDROCHLOROTHIAZIDE"],
+             "boxed_warning": ["COMBO_BOX"], "warnings": ["w" * 1500] * 3}
+    single = {"substance_name": ["LISINOPRIL"],
+              "boxed_warning": ["SINGLE_BOX_FETAL_TOXICITY"]}
+    labels = [combo, combo, combo, single]
+    fake_mcp.responses["get_rxnorm_drug_details"] = json.dumps({
+        "status": "verified",
+        "ingredients": [{"rxcui": "29046", "name": "lisinopril"}]})
+    fake_mcp.responses["search_fda_drug_labels"] = lambda args: json.dumps({
+        "total_matches": 4, "returned_count": min(4, args["limit"]),
+        "results": labels[:args["limit"]]})
+    fake_mcp.responses["get_medlineplus_drug_details"] = json.dumps({})
+
+    out = await specialists.medication_information_agent(
+        {"normalized_input": "What are the side effects of lisinopril?"})
+    text = out["medication_info_result"]
+
+    assert "FDA label record 1 — SINGLE-INGREDIENT PRODUCT" in text
+    assert text.index("SINGLE_BOX_FETAL_TOXICITY") < text.index("COMBO_BOX")
