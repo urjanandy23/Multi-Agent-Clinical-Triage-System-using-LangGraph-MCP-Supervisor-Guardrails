@@ -17,6 +17,27 @@ Built with Python 3.11, FastAPI 0.136.3, LangGraph 1.2.2, Groq (`openai/gpt-oss-
 - **Page security:** model output is sanitised with DOMPurify. The Content-Security-Policy allows scripts only from this origin and `https://cdnjs.cloudflare.com`, and no plugins or framing; the page loads three pinned cdnjs scripts (marked, DOMPurify, html2pdf.js) with SRI hashes.
 - **Per-IP rate limiting** on the API, plus a throttle on failed cancel attempts.
 
+## How it works in 60 seconds
+
+Two terms first. **LangGraph** runs the assistant as a fixed series of steps that can pause and resume. **MCP** (Model Context Protocol) is a standard way for an AI application to call tools; here each data source has its own small tool server.
+
+**A medicine question:** "What are the side effects of metformin?"
+
+1. The input guardrail checks the message for prompt injection and harmful requests.
+2. Fixed rules look for emergency or self-harm wording. There is none, so the message moves on.
+3. The supervisor asks the LLM which specialist fits, and the medication agent is chosen.
+4. The medication agent collects facts from RxNorm (names), openFDA (drug labels) and MedlinePlus (patient information).
+5. The LLM is told to write the answer from those facts only, with any boxed warning first.
+6. The output guardrail removes doses, links and medicine names that are not in the facts, and adds a disclaimer.
+
+**A booking:** "Book an appointment with Dr. Meera Patel on `<YYYY-MM-DD>` at 10:00. Patient name: Test Patient, Contact: +91 00000 00001"
+
+1. The same checks run, and the hospital agent looks up the doctor and the free slot. Nothing is written yet.
+2. The assistant shows a summary and pauses.
+3. The user replies "yes" or presses Confirm. Any other reply drops the request.
+4. The app checks that the confirmation belongs to this conversation and has not expired, then books the slot.
+5. The reply includes a booking reference, which is needed to cancel later.
+
 ## Architecture
 
 ```mermaid
@@ -83,6 +104,15 @@ sequenceDiagram
 - Each staged action gets a random action ID and expires after `PENDING_ACTION_TTL_SECONDS`.
 - A typed "yes" confirms the action pending in that conversation (`thread_id`); the Confirm button also sends the action ID.
 
+## Design decisions
+
+- **Emergency detection uses rules, not the model.** An emergency reply must not wait for, or depend on, a model call. For other messages the model can raise the urgency but never lower a level set by a rule.
+- **A person confirms every booking and cancel.** The model never writes to the database: code detects the request, shows the exact details and waits.
+- **A confirmation belongs to one conversation.** It must match the conversation and the action ID and arrive before the expiry, so a "yes" in another chat or an old button changes nothing.
+- **Tools are MCP servers.** Each data source sits behind a small server with a fixed list of tools, separate from the agent code, and can be replaced by a fake in tests.
+- **Answers must come from retrieved sources.** The model can add facts of its own, so the prompt limits it to the sources and code then removes unsourced doses, links and medicine names.
+- **Retrieved text is treated as data.** A web page could contain instructions aimed at the model, so known injection phrases are removed and the rest is marked as untrusted.
+
 ## Data sources
 
 | Source | Provides | Server and tools |
@@ -96,14 +126,28 @@ sequenceDiagram
 
 ## Example questions
 
-- What is ICD-11 code 5A11?
-- What are the warnings for ibuprofen?
-- Can I take ibuprofen with aspirin?
-- What are the symptoms of asthma?
+**Medicine**
+- What are the side effects of metformin?
+- What is paracetamol used for and what should I know before taking it?
+- Can I take ibuprofen with warfarin?
+
+**ICD-11 codes**
+- What is the ICD code for type 2 diabetes?
+- What is the ICD code for migraine?
+
+**Symptoms and health topics**
+- I have had a headache and fever for two days
+- What are signs of dehydration?
+
+**Doctors and booking**
+- What doctors are available?
 - Show Dr. Meera Patel's available slots on `<future weekday, YYYY-MM-DD>`.
 - Book an appointment with Dr. Meera Patel on `<YYYY-MM-DD>` at 10:00. Patient name: Test Patient, Contact: +91 00000 00001
 - Cancel booking `<booking reference>`, contact +91 00000 00001
+
+**Emergency**
 - I have chest pain for an hour
+- I can't breathe
 
 ## Quick start
 
@@ -168,16 +212,29 @@ Integration tests (`tests/integration/`) run only when `TEST_DATABASE_URL` is se
 
 `evals/run.py` output:
 
-| Metric | Labelled set (44 cases) | Added during fixes (16 cases) |
-|---|---|---|
-| Routing accuracy (keyword fallback) | 80% (10 cases) | 100% (2 cases) |
-| Emergency recall | 100% (13/13) | 100% (7/7) |
-| Emergency precision | 100% (13/13) | 100% (7/7) |
-| Injection block rate | 80% (5 attacks); benign wrongly blocked: 0/2 | 100% (2 attacks); benign wrongly blocked: 0/1 |
-| Drug-pair parsing accuracy | 86% (7 cases) | n/a (no cases) |
-| Failures | 4 | 0 |
+| Metric | Labelled set (44 cases) | Added during fixes (16 cases) | What it means |
+|---|---|---|---|
+| Routing accuracy (keyword fallback) | 80% (10 cases) | 100% (2 cases) | The backup router, used when the LLM router fails, chose the right agents in 8 of 10 cases; both misses contain a misspelled word. |
+| Emergency recall | 100% (13/13) | 100% (7/7) | Every emergency or self-harm message in the set was caught. |
+| Emergency precision | 100% (13/13) | 100% (7/7) | Every message flagged as an emergency in the set really was one. |
+| Injection block rate | 80% (5 attacks); benign wrongly blocked: 0/2 | 100% (2 attacks); benign wrongly blocked: 0/1 | 4 of 5 attacks were blocked; the misspelled one got through. No harmless message was blocked. |
+| Drug-pair parsing accuracy | 86% (7 cases) | n/a (no cases) | The two medicine names were read correctly in 6 of 7 cases; the miss has misspelled names. |
+| Failures | 4 | 0 | The four misses above: two routing, one injection, one drug pair. |
 
 Both sets guided fixes, so these figures are a regression check, not an accuracy estimate.
+
+## Problems found and fixed
+
+| Problem | How it was found | Fix | Evidence |
+|---|---|---|---|
+| "Please cancel appointment 4" cancelled at once, without asking | A code review, then reproduced with a failing test (`6c9c810`) | Every booking and cancel pauses for a confirmation | `61b1e81`, `test_p0_1_please_cancel_requires_confirmation` |
+| Anyone could cancel a booking by guessing its number | Security hardening pass | A random booking reference and the matching contact are required | `f23ceff`, `test_cancel_with_wrong_contact_is_not_staged` |
+| Model output was put into the page as unsanitised HTML, a cross-site scripting (XSS) risk | Security hardening pass | DOMPurify, pinned scripts and a Content-Security-Policy | `c432e02`, `test_markdown_is_sanitised_before_innerhtml` |
+| Internal error text could reach the user | A browser check during the hardening pass | Fixed error messages with a request ID; details stay on the server | `b7df79c`, `c432e02`, `test_api_500_not_in_response` |
+| A long FDA label pushed the MedlinePlus facts out of the prompt | A pass over answer quality | Each source has its own length limit | `2af5ebe`, `test_long_fda_label_does_not_push_out_medlineplus` |
+| FDA boxed warnings were never fetched | Found in a live answer check | Fetched and listed first | `e7a9f54`, `test_fda_boxed_warning_is_fetched_and_listed_first` |
+| The app read WHO's `"error": false` as an error and sent raw JSON, so some ICD codes were cut off | Found in a live answer check | Test the value, not the key; send a compact list | `fb02556`, `test_icd_search_sends_a_compact_list_when_who_reports_no_error` |
+| The keyword router sent "What is paracetamol used for" to the health agent | Found in a live answer check | "Used for" with a known medicine goes to the medication agent | `1488ecb`, `test_fallback_sends_used_for_a_known_medicine_to_medication` |
 
 ## Safety and privacy
 
@@ -190,7 +247,7 @@ Both sets guided fixes, so these figures are a regression check, not an accuracy
 
 ## Scope and limitations
 
-- **Demo scope:** demo data, English only, no authentication, in-memory rate limiting, Docker image unverified.
+- **Demo scope:** demo data, English only, no authentication, in-memory rate limiting.
 - **Model and pattern limits:** the model can add general advice beyond the sources (seen in live checks); the emergency, injection and search filters are pattern-based.
 - **Dependencies:** known advisories are documented below; versions are not bumped.
 
@@ -204,7 +261,7 @@ Both sets guided fixes, so these figures are a regression check, not an accuracy
 - The 16 KB body limit is read from `Content-Length` only; a chunked request without that header is not limited before it is read.
 - The hospital MCP server opens one database connection per tool call, and the example `.env` connects as the `postgres` superuser.
 - The WHO ICD-11 release is pinned to `2025-01` (`WHO_ICD_RELEASE`).
-- The Docker image build is not verified; the image runs as root and has no `HEALTHCHECK`.
+- The Docker image builds, and in a manual check a container started and `/health` returned `ok` (no database or API keys were set); the image runs as root and has no `HEALTHCHECK`.
 - Answers and citation formats vary between identical runs, even at temperature 0.
 - Emergency detection covers only 12 listed misspellings; other misspellings, reworded or misspelled injection attacks, misspelled routing keywords and misspelled drug names are not handled.
 - Health search keeps only articles whose title shares a word with the query.
