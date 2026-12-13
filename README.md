@@ -265,7 +265,7 @@ Both sets guided fixes, so these figures are a regression check, not an accuracy
 - Answers and citation formats vary between identical runs, even at temperature 0.
 - Emergency detection covers only 12 listed misspellings; other misspellings, reworded or misspelled injection attacks, misspelled routing keywords and misspelled drug names are not handled.
 - Health search keeps only articles whose title shares a word with the query.
-- Most known advisories affect features this app does not use (HTTP transports, OAuth, `PostgresStore`, `langgraph_sdk` auth). CVE-2026-116686 does apply: the `mcp` client resolves `$ref` URLs in a tool's `outputSchema`, which 8 of the 14 tools declare; all six servers are this repository's own code.
+- Most known advisories affect features this app does not use (HTTP transports, OAuth, `PostgresStore`, `langgraph_sdk` auth). CVE-2026-116686 does apply: the `mcp` client resolves `$ref` URLs in a tool's `outputSchema`, which 8 of the 15 tools declare; all six servers are this repository's own code.
 
 </details>
 
