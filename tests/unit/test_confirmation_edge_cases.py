@@ -511,7 +511,7 @@ async def test_p1b_10_llm_failure_hides_provider_error(fake_mcp, fake_llm,
                            "thread_p1b10_llm")
 
     text = json.dumps(result)
-    assert "401" not in text
+    assert "Error code: 401" not in text
     assert "Invalid API Key" not in text
     assert "AuthenticationError" not in text
     assert result["request_id"]

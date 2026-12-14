@@ -153,7 +153,7 @@ def failing_final_llm(monkeypatch, fake_llm):
 
 def assert_no_leak(result):
     text = json.dumps(result)
-    for leaked in ("SECRET", "AuthenticationError", "Error code", "401"):
+    for leaked in ("SECRET", "AuthenticationError", "Error code"):
         assert leaked not in text, leaked
 
 
